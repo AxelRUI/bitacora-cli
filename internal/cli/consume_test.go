@@ -175,3 +175,20 @@ func TestServe(t *testing.T) {
 		t.Fatalf("requests not logged:\n%s", logs.String())
 	}
 }
+
+func TestTokenLayers(t *testing.T) {
+	p := testpkg.New(t)
+	createToken(t, p.Root, "publica,interna")
+	_, revoked := createToken(t, p.Root, "interna")
+	if _, err := runTokenRevoke(p.Root, revoked); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runTokenLayers(p.Root, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := regexp.MustCompile(`(?s)publica\s+1\s*\n\s*socios\s+0\s*\n\s*interna\s+1\s*\n`)
+	if !want.MatchString(out) || !strings.Contains(out, "--layers publica,socios,interna") {
+		t.Fatalf("output:\n%s", out)
+	}
+}

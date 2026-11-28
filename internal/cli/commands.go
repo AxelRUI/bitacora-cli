@@ -787,7 +787,7 @@ vez al crearlo. Pásalo en el header Authorization: Bearer o en la variable
 BITA_TOKEN, nunca en una URL.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newTokenCreateCmd(), newTokenListCmd(), newTokenRevokeCmd())
+	cmd.AddCommand(newTokenCreateCmd(), newTokenListCmd(), newTokenLayersCmd(), newTokenRevokeCmd())
 	return cmd
 }
 
@@ -883,6 +883,56 @@ func describeExpiry(t *store.Token) string {
 		return "no expira"
 	}
 	return "expira " + t.ExpiresAt.Local().Format("2006-01-02 15:04")
+}
+
+func newTokenLayersCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "layers",
+		Short: "Lista las capas disponibles para los tokens",
+		Long: `Lista las capas de visibilidad declaradas en config.yml, en orden, y cuántos
+tokens activos pueden leer cada una. Un token solo ve las entradas cuya capa
+(campo layer) está entre las suyas.`,
+		Example: "  bita token layers",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			out, err := runTokenLayers(dir, time.Now())
+			return printResult(cmd, out, err)
+		},
+	}
+}
+
+func runTokenLayers(dir string, now time.Time) (string, error) {
+	cfg, st, err := openPackage(dir)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	toks, err := st.ListTokens()
+	if err != nil {
+		return "", err
+	}
+	active := map[string]int{}
+	for _, t := range toks {
+		if t.Active(now) {
+			for _, l := range t.Layers {
+				active[l]++
+			}
+		}
+	}
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "CAPA\tTOKENS ACTIVOS")
+	for _, l := range cfg.Layers {
+		fmt.Fprintf(tw, "%s\t%d\n", l, active[l])
+	}
+	tw.Flush()
+	fmt.Fprintf(&b, "\nCapas declaradas en %s/%s. Ejemplo:\n  bita token create --name <nombre> --layers %s",
+		bitpkg.Dir, bitpkg.ConfigFile, strings.Join(cfg.Layers, ","))
+	return b.String(), nil
 }
 
 func newTokenListCmd() *cobra.Command {
