@@ -1,0 +1,4 @@
+schema: 1
+name: bitacora-cli
+sections: [logica-negocio, decisiones-tecnicas, arquitectura, convenciones]
+layers: [publica, socios, interna]
