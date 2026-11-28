@@ -3,20 +3,28 @@
 // It shells out to the `git` binary installed on the system. No other package
 // should run git directly: `bita` commands (init, sync, status, diff, propose,
 // ...) reuse Repo and add here the methods they need.
+//
+// Bitácora keeps its package in its own repository, independent from the
+// project's code repository, even when .bitacora/ lives inside the project's
+// working tree. To guarantee that, a package Repo always passes --git-dir and
+// --work-tree explicitly and strips the GIT_* variables that would redirect
+// git elsewhere, so git never discovers (or writes to) an enclosing repo.
 package git
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
 var (
 	// ErrGitNotFound means the git binary is not on the PATH.
 	ErrGitNotFound = errors.New("git no está instalado o no está en el PATH")
-	// ErrNotRepo means the directory is not inside a git repository.
+	// ErrNotRepo means the directory is not a git repository.
 	ErrNotRepo = errors.New("el directorio no es un repositorio git")
 	// ErrNoIdentity means git has no author identity configured for commits.
 	ErrNoIdentity = errors.New("git no tiene identidad configurada; ejecuta:\n" +
@@ -34,15 +42,58 @@ func Available() error {
 
 // Repo is a git repository that commands run against.
 type Repo struct {
+	// dir is the directory git runs from (the work tree root for a package repo).
 	dir string
+	// gitDir, when set, pins the repository: git gets --git-dir/--work-tree and
+	// never searches parent directories. Empty means normal git discovery.
+	gitDir string
 }
 
 // Dir returns the directory git commands run from.
 func (r *Repo) Dir() string { return r.dir }
 
-// Open opens the repository containing dir. It returns ErrNotRepo if dir is
-// not inside a git repository.
+// Open opens the repository whose work tree root is exactly dir, with its
+// git directory at dir/.git. It never falls back to an enclosing repository:
+// if dir/.git does not exist it returns ErrNotRepo, even when dir is inside
+// another repo (e.g. the project's).
 func Open(dir string) (*Repo, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	gitDir := filepath.Join(dir, ".git")
+	if fi, err := os.Stat(gitDir); err != nil || !fi.IsDir() {
+		return nil, ErrNotRepo
+	}
+	r := &Repo{dir: dir, gitDir: gitDir}
+	if _, err := r.Run("rev-parse", "--git-dir"); err != nil {
+		return nil, ErrNotRepo
+	}
+	return r, nil
+}
+
+// Init creates a new, independent repository at dir (git directory dir/.git)
+// with "main" as the initial branch, even when dir is inside another repo.
+func Init(dir string) (*Repo, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	boot := &Repo{dir: dir}
+	if _, err := boot.Run("init", "--quiet", "--initial-branch=main", dir); err != nil {
+		return nil, err
+	}
+	return Open(dir)
+}
+
+// Discover opens, read-only in spirit, the repository that contains dir using
+// git's normal discovery (it may be an enclosing repo). It is meant to inspect
+// the project's code repo, never to write to it. Returns ErrNotRepo if dir is
+// not inside any repository.
+func Discover(dir string) (*Repo, error) {
 	r := &Repo{dir: dir}
 	out, err := r.Run("rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(out) != "true" {
@@ -51,20 +102,45 @@ func Open(dir string) (*Repo, error) {
 	return r, nil
 }
 
-// Init creates a new repository at dir with "main" as the initial branch.
-func Init(dir string) (*Repo, error) {
-	r := &Repo{dir: dir}
-	if _, err := r.Run("init", "--initial-branch=main"); err != nil {
-		return nil, err
+// redirectVars are environment variables that change which repository, index
+// or object store git uses. They are removed for every command so a value
+// inherited from the caller (e.g. bita run from a project's git hook) cannot
+// point Bitácora at another repo.
+var redirectVars = map[string]bool{
+	"GIT_DIR":                          true,
+	"GIT_WORK_TREE":                    true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_NAMESPACE":                    true,
+	"GIT_PREFIX":                       true,
+	"GIT_CEILING_DIRECTORIES":          true,
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM":  true,
+}
+
+func cleanEnv() []string {
+	env := os.Environ()
+	out := env[:0:0]
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !redirectVars[name] {
+			out = append(out, kv)
+		}
 	}
-	return r, nil
+	return out
 }
 
 // Run executes `git <args...>` in the repo directory and returns stdout.
 // If git fails, the error includes stderr.
 func (r *Repo) Run(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	full := args
+	if r.gitDir != "" {
+		full = append([]string{"--git-dir=" + r.gitDir, "--work-tree=" + r.dir}, args...)
+	}
+	cmd := exec.Command("git", full...)
 	cmd.Dir = r.dir
+	cmd.Env = cleanEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -138,4 +214,326 @@ func isIdentityError(stderr string) bool {
 	return strings.Contains(stderr, "Please tell me who you are") ||
 		strings.Contains(stderr, "unable to auto-detect email address") ||
 		strings.Contains(stderr, "empty ident name")
+}
+
+// Config returns the effective value of a git config key for this repo
+// (local, global or system), or "" if it is not set.
+func (r *Repo) Config(key string) (string, error) {
+	out, err := r.Run("config", "--get", key)
+	if err == nil {
+		return strings.TrimSpace(out), nil
+	}
+	var cmdErr *CommandError
+	if errors.As(err, &cmdErr) && cmdErr.ExitCode() == 1 {
+		return "", nil
+	}
+	return "", err
+}
+
+// SetLocalConfig sets a key in this repo's own config (.git/config).
+func (r *Repo) SetLocalConfig(key, value string) error {
+	_, err := r.Run("config", "--local", key, value)
+	return err
+}
+
+// Tracks reports whether the repo tracks any file under path.
+func (r *Repo) Tracks(path string) (bool, error) {
+	out, err := r.Run("ls-files", "-z", "--", path)
+	if err != nil {
+		return false, err
+	}
+	return out != "", nil
+}
+
+// Ignores reports whether path is ignored by the repo's ignore rules
+// (.gitignore, .git/info/exclude, core.excludesFile).
+func (r *Repo) Ignores(path string) (bool, error) {
+	_, err := r.Run("check-ignore", "-q", "--", path)
+	if err == nil {
+		return true, nil
+	}
+	var cmdErr *CommandError
+	if errors.As(err, &cmdErr) && cmdErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+// ListFiles returns the tracked and untracked (non-ignored) files of the
+// working tree, relative to the repo directory.
+func (r *Repo) ListFiles() ([]string, error) {
+	out, err := r.Run("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+// ErrUnknownRef means a ref or commit could not be resolved.
+var ErrUnknownRef = errors.New("referencia git desconocida")
+
+// ResolveCommit resolves ref (branch, tag or SHA) to the full SHA of the
+// commit it points to. Returns ErrUnknownRef if it does not exist.
+func (r *Repo) ResolveCommit(ref string) (string, error) {
+	if strings.HasPrefix(ref, "-") {
+		return "", ErrUnknownRef
+	}
+	out, err := r.Run("rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		var cmdErr *CommandError
+		if errors.As(err, &cmdErr) && cmdErr.ExitCode() == 1 {
+			return "", ErrUnknownRef
+		}
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// Tags returns the names of all tags in the repository.
+func (r *Repo) Tags() ([]string, error) {
+	out, err := r.Run("tag", "--list")
+	if err != nil {
+		return nil, err
+	}
+	var tags []string
+	for _, t := range strings.Split(out, "\n") {
+		if t = strings.TrimSpace(t); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	return tags, nil
+}
+
+// ListTree returns the paths of the files under dir in commit sha,
+// recursively, relative to the repo root. It reads git objects only, so the
+// working tree and index are irrelevant.
+func (r *Repo) ListTree(sha, dir string) ([]string, error) {
+	out, err := r.Run("ls-tree", "-r", "-z", "--name-only", "--full-tree", sha, "--", dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+// ShowFile returns the content of path (relative to the repo root) in commit
+// sha.
+func (r *Repo) ShowFile(sha, path string) ([]byte, error) {
+	out, err := r.Run("show", sha+":"+path)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(out), nil
+}
+
+// --- proposals --------------------------------------------------------------
+
+// isExit reports whether err is a git failure with the given exit code.
+func isExit(err error, code int) bool {
+	var cmdErr *CommandError
+	return errors.As(err, &cmdErr) && cmdErr.ExitCode() == code
+}
+
+// mapIdentity turns git's "who are you" failure into ErrNoIdentity.
+func mapIdentity(err error) error {
+	var cmdErr *CommandError
+	if errors.As(err, &cmdErr) && isIdentityError(cmdErr.Stderr) {
+		return ErrNoIdentity
+	}
+	return err
+}
+
+// CurrentBranch returns the short name of the checked-out branch, or "" when
+// HEAD is detached.
+func (r *Repo) CurrentBranch() (string, error) {
+	out, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		if isExit(err, 1) {
+			return "", nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// FileStatus is one entry of `git status`: a path and its two-letter code
+// (index, work tree), e.g. "??", " M", "A ".
+type FileStatus struct {
+	Code string
+	Path string
+}
+
+// Status returns the changed and untracked (non-ignored) files of the work
+// tree, listing every untracked file individually. Renames are reported as
+// a deletion plus an addition.
+func (r *Repo) Status() ([]FileStatus, error) {
+	out, err := r.Run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	var files []FileStatus
+	for _, rec := range strings.Split(out, "\x00") {
+		if len(rec) < 4 {
+			continue
+		}
+		files = append(files, FileStatus{Code: rec[:2], Path: rec[3:]})
+	}
+	return files, nil
+}
+
+// SwitchNew creates branch name at HEAD and checks it out, keeping the work
+// tree and index as they are.
+func (r *Repo) SwitchNew(name string) error {
+	_, err := r.Run("switch", "--quiet", "--create", name)
+	return err
+}
+
+// Switch checks out an existing branch. It fails instead of overwriting
+// local changes.
+func (r *Repo) Switch(name string) error {
+	_, err := r.Run("switch", "--quiet", name)
+	return err
+}
+
+// DeleteBranch deletes a local branch even if it is not merged.
+func (r *Repo) DeleteBranch(name string) error {
+	_, err := r.Run("branch", "--quiet", "-D", name)
+	return err
+}
+
+// BranchExists reports whether refs/heads/name exists.
+func (r *Repo) BranchExists(name string) (bool, error) {
+	_, err := r.ResolveCommit("refs/heads/" + name)
+	if errors.Is(err, ErrUnknownRef) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Change is a file that differs between two commits. Status is A (added),
+// M (modified), D (deleted) or T (type changed).
+type Change struct {
+	Status string
+	Path   string
+}
+
+// DiffNames lists the files that differ between commits from and to under
+// the given paths, without rename detection.
+func (r *Repo) DiffNames(from, to string, paths ...string) ([]Change, error) {
+	args := append([]string{"diff", "--name-status", "--no-renames", "-z", from, to, "--"}, paths...)
+	out, err := r.Run(args...)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	var changes []Change
+	for i := 0; i+1 < len(parts); i += 2 {
+		changes = append(changes, Change{Status: parts[i][:1], Path: parts[i+1]})
+	}
+	return changes, nil
+}
+
+// MergeBase returns the best common ancestor of commits a and b.
+func (r *Repo) MergeBase(a, b string) (string, error) {
+	out, err := r.Run("merge-base", a, b)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// MergeTree performs a three-way merge of commits ours and theirs without
+// touching the work tree, index or any ref. It returns the merged tree, or
+// the paths in conflict (and no tree) when the merge is not clean.
+func (r *Repo) MergeTree(ours, theirs string) (tree string, conflicts []string, err error) {
+	out, err := r.Run("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ours, theirs)
+	if err != nil && !isExit(err, 1) {
+		return "", nil, err
+	}
+	parts := strings.Split(out, "\x00")
+	if err == nil {
+		return strings.TrimSpace(parts[0]), nil, nil
+	}
+	for _, p := range parts[1:] {
+		if p != "" {
+			conflicts = append(conflicts, p)
+		}
+	}
+	return "", conflicts, nil
+}
+
+// CommitTree creates a commit object for tree with the given parents and
+// returns its SHA. No ref is updated.
+func (r *Repo) CommitTree(tree, msg string, parents ...string) (string, error) {
+	args := []string{"commit-tree", tree, "-m", msg}
+	for _, p := range parents {
+		args = append(args, "-p", p)
+	}
+	out, err := r.Run(args...)
+	if err != nil {
+		return "", mapIdentity(err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// UpdateRef points ref at newSHA only if it currently points at oldSHA, so a
+// concurrent change is never overwritten.
+func (r *Repo) UpdateRef(ref, newSHA, oldSHA, reason string) error {
+	_, err := r.Run("update-ref", "-m", reason, ref, newSHA, oldSHA)
+	return err
+}
+
+// MergeFFOnly fast-forwards the checked-out branch to sha, updating the work
+// tree. It fails (changing nothing) if that is not a fast-forward or would
+// overwrite local changes.
+func (r *Repo) MergeFFOnly(sha string) error {
+	_, err := r.Run("merge", "--quiet", "--ff-only", sha)
+	return err
+}
+
+// CreateTag creates an annotated tag name on commit sha. It fails if the tag
+// already exists.
+func (r *Repo) CreateTag(name, sha, msg string) error {
+	_, err := r.Run("tag", "--annotate", "-m", msg, name, sha)
+	return mapIdentity(err)
+}
+
+// TagsAt returns the tags that point at commit sha.
+func (r *Repo) TagsAt(sha string) ([]string, error) {
+	out, err := r.Run("tag", "--points-at", sha)
+	if err != nil {
+		return nil, err
+	}
+	var tags []string
+	for _, t := range strings.Split(out, "\n") {
+		if t = strings.TrimSpace(t); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	return tags, nil
+}
+
+// AuthorEmail returns the email git would record as author of a commit made
+// now (environment, then repo/global config), or ErrNoIdentity.
+func (r *Repo) AuthorEmail() (string, error) {
+	out, err := r.Run("var", "GIT_AUTHOR_IDENT")
+	if err != nil {
+		return "", mapIdentity(err)
+	}
+	start, end := strings.IndexByte(out, '<'), strings.IndexByte(out, '>')
+	if start < 0 || end <= start+1 {
+		return "", ErrNoIdentity
+	}
+	return out[start+1 : end], nil
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -37,6 +38,35 @@ type Config struct {
 	Name     string   `yaml:"name"`
 	Sections []string `yaml:"sections,flow"`
 	Layers   []string `yaml:"layers,flow"`
+	// Owners maps a section to the emails (git user.email) of the people who
+	// approve proposals that touch it. The key AdminOwners ("*") names package
+	// administrators: they can approve any change, including files outside
+	// the sections (config.yml, AGENTS.md...).
+	Owners map[string][]string `yaml:"owners,omitempty"`
+}
+
+// AdminOwners is the Owners key for package administrators.
+const AdminOwners = "*"
+
+// Approvers returns who may approve changes to section ("" means files
+// outside the sections): its owners plus the package administrators. An
+// empty result means nobody was designated, so anyone may approve.
+func (c *Config) Approvers(section string) []string {
+	var out []string
+	seen := map[string]bool{}
+	keys := []string{AdminOwners}
+	if section != "" {
+		keys = []string{section, AdminOwners}
+	}
+	for _, k := range keys {
+		for _, e := range c.Owners[k] {
+			if key := strings.ToLower(e); !seen[key] {
+				seen[key] = true
+				out = append(out, e)
+			}
+		}
+	}
+	return out
 }
 
 // NewConfig returns a config with the default sections and layers.
@@ -74,7 +104,27 @@ func (c *Config) Validate() error {
 	if err := validateList("sección", c.Sections); err != nil {
 		return err
 	}
-	return validateList("capa", c.Layers)
+	if err := validateList("capa", c.Layers); err != nil {
+		return err
+	}
+	return c.validateOwners()
+}
+
+func (c *Config) validateOwners() error {
+	for key, emails := range c.Owners {
+		if key != AdminOwners && !contains(c.Sections, key) {
+			return fmt.Errorf("%s: owners: sección %q no declarada (usa una sección o %q para administradores)", ConfigFile, key, AdminOwners)
+		}
+		if len(emails) == 0 {
+			return fmt.Errorf("%s: owners: %q no tiene responsables", ConfigFile, key)
+		}
+		for _, e := range emails {
+			if !strings.Contains(e, "@") || strings.ContainsAny(e, " \t") {
+				return fmt.Errorf("%s: owners: %q no es un correo válido", ConfigFile, e)
+			}
+		}
+	}
+	return nil
 }
 
 func validateList(kind string, items []string) error {

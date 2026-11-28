@@ -63,6 +63,13 @@ Campos:
 - `scope`: rutas, módulos o servicios a los que aplica.
 - `tags`: palabras clave para buscarla.
 - `author`: quién la escribió (`agente` si la redactas tú sin indicación).
+- `critical` (opcional): `true` solo para reglas que **siempre** aplican y que
+  todo agente debe ver sin pedirlas; aparecen al inicio del índice de cada
+  sesión. Úsalo con moderación (pocas por paquete) para que el índice siga
+  siendo breve.
+
+El título (`# …`) es lo que los agentes ven en el índice para decidir si leen
+la entrada: hazlo específico y afirmativo.
 
 ## Reglas al escribir
 

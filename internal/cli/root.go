@@ -38,6 +38,10 @@ vocabulario de dominio (entradas, propuestas, versiones), sin tocar git.`,
 		newReviewCmd(),
 		newApproveCmd(),
 		newHistoryCmd(),
+		newServeCmd(),
+		newMCPCmd(),
+		newTokenCmd(),
+		newSessionCmd(),
 	)
 
 	return root

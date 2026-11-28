@@ -47,6 +47,9 @@ func commitCount(t *testing.T, dir string) int {
 	return len(strings.Split(gitOut(t, dir, "log", "--format=%H"), "\n"))
 }
 
+// pkgDir returns the package repo's work tree (.bitacora/) for a project dir.
+func pkgDir(dir string) string { return filepath.Join(dir, ".bitacora") }
+
 func mustInit(t *testing.T, dir, name string) *InitResult {
 	t.Helper()
 	res, err := Init(dir, name)
@@ -76,19 +79,32 @@ func TestInitEmptyDir(t *testing.T) {
 			t.Fatalf("missing section %s: %v", s, err)
 		}
 	}
-	if commitCount(t, dir) != 1 {
+	if commitCount(t, pkgDir(dir)) != 1 {
 		t.Fatal("want exactly one commit")
 	}
-	msg := gitOut(t, dir, "log", "-1", "--format=%B")
+	msg := gitOut(t, pkgDir(dir), "log", "-1", "--format=%B")
 	if !strings.HasPrefix(msg, "init: paquete pagos") || !strings.Contains(msg, "Bita-Type: init") {
 		t.Fatalf("unexpected commit message: %q", msg)
 	}
-	// Nothing outside .bitacora/.
+	// Nothing outside .bitacora/: not even a .git at the project root.
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if e.Name() != ".bitacora" && e.Name() != ".git" {
+		if e.Name() != ".bitacora" {
 			t.Fatalf("unexpected file at root: %s", e.Name())
 		}
+	}
+	if res.Project.Found {
+		t.Fatal("project has no repo")
+	}
+	// The local state folder (sessions, tokens, audit) is never committed.
+	if !res.UpdatedIgnore {
+		t.Fatal("package .gitignore not written")
+	}
+	if ignored := gitOut(t, pkgDir(dir), "check-ignore", "state/bita.db"); strings.TrimSpace(ignored) != "state/bita.db" {
+		t.Fatalf("state/ not ignored by the package repo: %q", ignored)
+	}
+	if again := mustInit(t, dir, ""); again.UpdatedIgnore {
+		t.Fatal(".gitignore rewritten on a second init")
 	}
 }
 
@@ -100,7 +116,7 @@ func TestInitIsIdempotent(t *testing.T) {
 	if res.Changed() || !res.AlreadyInitialized() {
 		t.Fatalf("second run should not change anything: %+v", res)
 	}
-	if commitCount(t, dir) != 1 {
+	if commitCount(t, pkgDir(dir)) != 1 {
 		t.Fatal("want no new commits")
 	}
 	// Passing the same explicit name again is also valid.
@@ -114,7 +130,7 @@ func TestInitRecreatesMissingSection(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(dir, ".bitacora", "context", "convenciones")); err != nil {
 		t.Fatal(err)
 	}
-	gitOut(t, dir, "commit", "-qam", "remove convenciones")
+	gitOut(t, pkgDir(dir), "commit", "-qam", "remove convenciones")
 
 	res := mustInit(t, dir, "")
 	if len(res.CreatedSections) != 1 || res.CreatedSections[0] != "convenciones" || !res.Committed {
@@ -177,24 +193,219 @@ func TestInitNames(t *testing.T) {
 	})
 }
 
-func TestInitInsideExistingProject(t *testing.T) {
-	setupGit(t)
+// newProject creates a project dir with its own git repo and a staged main.go.
+func newProject(t *testing.T) string {
+	t.Helper()
 	dir := newDir(t, "proyecto")
 	gitOut(t, dir, "init", "-q")
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitOut(t, dir, "add", "main.go")
+	return dir
+}
+
+func TestInitInsideExistingProject(t *testing.T) {
+	setupGit(t)
+	dir := newProject(t)
 
 	res := mustInit(t, dir, "")
-	if res.CreatedRepo {
-		t.Fatal("should not create a new repo")
+	if !res.CreatedRepo || !res.Committed {
+		t.Fatalf("want the package's own repo created and committed: %+v", res)
 	}
-	files := gitOut(t, dir, "show", "--name-only", "--format=", "HEAD")
-	if strings.Contains(files, "main.go") {
-		t.Fatalf("commit included project files: %s", files)
+	if !res.Project.Found || res.Project.TracksPackage || !res.Project.NeedsIgnore() {
+		t.Fatalf("unexpected project state: %+v", res.Project)
 	}
-	if st := gitOut(t, dir, "status", "--porcelain"); !strings.Contains(st, "A  main.go") {
-		t.Fatalf("main.go should still be staged; status:\n%s", st)
+
+	// The package repo is independent: rooted at .bitacora/, without project files.
+	if top := gitOut(t, pkgDir(dir), "rev-parse", "--show-toplevel"); top != pkgDir(dir) {
+		t.Fatalf("package repo toplevel %q, want %q", top, pkgDir(dir))
+	}
+	files := gitOut(t, pkgDir(dir), "ls-files")
+	if strings.Contains(files, "main.go") || !strings.Contains(files, "config.yml") {
+		t.Fatalf("package repo files: %s", files)
+	}
+
+	// The project repo is untouched: no commits, main.go still staged, and
+	// .bitacora/ only shows up as untracked.
+	if _, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD").Output(); err == nil {
+		t.Fatal("init must not commit to the project repo")
+	}
+	st := gitOut(t, dir, "status", "--porcelain")
+	if !strings.Contains(st, "A  main.go") || !strings.Contains(st, "?? .bitacora/") {
+		t.Fatalf("project status:\n%s", st)
+	}
+}
+
+func TestInitIgnoresInheritedGitDir(t *testing.T) {
+	setupGit(t)
+	dir := newProject(t)
+	// As if bita ran from a project's git hook.
+	t.Setenv("GIT_DIR", filepath.Join(dir, ".git"))
+	t.Setenv("GIT_WORK_TREE", dir)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(dir, ".git", "index"))
+
+	mustInit(t, dir, "")
+
+	// Unset them again (t.Setenv restores them at the end) to inspect both repos.
+	os.Unsetenv("GIT_DIR")
+	os.Unsetenv("GIT_WORK_TREE")
+	os.Unsetenv("GIT_INDEX_FILE")
+	if commitCount(t, pkgDir(dir)) != 1 {
+		t.Fatal("want one commit in the package repo")
+	}
+	if st := gitOut(t, dir, "status", "--porcelain"); !strings.Contains(st, "A  main.go") || strings.Contains(st, "config.yml") {
+		t.Fatalf("project index modified:\n%s", st)
+	}
+}
+
+func TestInitInheritsProjectIdentity(t *testing.T) {
+	setupGit(t)
+	// No identity anywhere except the project's local config.
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		os.Unsetenv(k)
+	}
+	t.Setenv("EMAIL", "")
+	dir := newProject(t)
+	gitOut(t, dir, "config", "user.name", "Ana")
+	gitOut(t, dir, "config", "user.email", "ana@example.com")
+
+	res := mustInit(t, dir, "")
+	if !res.Committed {
+		t.Fatalf("want a commit: %+v", res)
+	}
+	if author := gitOut(t, pkgDir(dir), "log", "-1", "--format=%an <%ae>"); author != "Ana <ana@example.com>" {
+		t.Fatalf("author %q", author)
+	}
+}
+
+func TestInitProjectIgnoresPackage(t *testing.T) {
+	setupGit(t)
+	dir := newProject(t)
+	if err := os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("/.bitacora/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := mustInit(t, dir, "")
+	if !res.Project.Found || !res.Project.IgnoresPackage || res.Project.NeedsIgnore() {
+		t.Fatalf("unexpected project state: %+v", res.Project)
+	}
+}
+
+func TestInitProjectStillTracksPackage(t *testing.T) {
+	setupGit(t)
+	dir := newProject(t)
+	// A package created before .bitacora/ had its own repo, committed in the project.
+	if err := SaveConfig(dir, NewConfig("proyecto")); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, dir, "add", ".bitacora")
+	gitOut(t, dir, "commit", "-qm", "old package")
+
+	res := mustInit(t, dir, "")
+	if !res.CreatedRepo || !res.Project.TracksPackage {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if commitCount(t, dir) != 1 {
+		t.Fatal("project repo must not get new commits")
+	}
+}
+
+func TestInitCountsFilesWithoutProjectRepo(t *testing.T) {
+	setupGit(t)
+	dir := newDir(t, "proyecto")
+	for _, f := range []string{"main.go", "pkg/a.go", ".gitignore"} {
+		p := filepath.Join(dir, f)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := mustInit(t, dir, "")
+	if res.Project.Found || res.ProjectFiles != 2 || !res.NeedsBootstrap() {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestInitCreatesGuide(t *testing.T) {
+	setupGit(t)
+	dir := newDir(t, "pagos")
+	res := mustInit(t, dir, "")
+	if !res.CreatedGuide {
+		t.Fatal("want guide created")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".bitacora", "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := string(data)
+	for _, want := range []string{"`pagos`", ".bitacora/context/arquitectura/", "`arch`", "supersedes:", "Arranque"} {
+		if !strings.Contains(guide, want) {
+			t.Fatalf("guide does not contain %q", want)
+		}
+	}
+	if files := gitOut(t, pkgDir(dir), "show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "AGENTS.md") {
+		t.Fatalf("guide not committed: %s", files)
+	}
+	if res.NeedsBootstrap() {
+		t.Fatal("empty dir should not need bootstrap")
+	}
+}
+
+func TestInitKeepsEditedGuide(t *testing.T) {
+	setupGit(t)
+	dir := newDir(t, "pagos")
+	mustInit(t, dir, "")
+	path := filepath.Join(dir, ".bitacora", "AGENTS.md")
+	if err := os.WriteFile(path, []byte("editada\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := mustInit(t, dir, "")
+	if res.CreatedGuide {
+		t.Fatal("guide should not be recreated")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "editada\n" {
+		t.Fatalf("guide overwritten: %q", data)
+	}
+}
+
+func TestInitDetectsExistingCode(t *testing.T) {
+	setupGit(t)
+	dir := newDir(t, "proyecto")
+	gitOut(t, dir, "init", "-q")
+	for _, f := range []string{"main.go", "internal/x/x.go"} {
+		p := filepath.Join(dir, f)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := mustInit(t, dir, "")
+	if res.ProjectFiles != 2 || !res.ContextEmpty || !res.NeedsBootstrap() {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// Once an entry exists, bootstrap is no longer suggested.
+	entry := filepath.Join(dir, ".bitacora", "context", "arquitectura", "arch-01.md")
+	if err := os.WriteFile(entry, []byte("---\nid: arch-01\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = mustInit(t, dir, "")
+	if res.ContextEmpty || res.NeedsBootstrap() {
+		t.Fatalf("unexpected result with entries: %+v", res)
+	}
+}
+
+func TestRenderGuideCustomSections(t *testing.T) {
+	cfg := NewConfig("pagos")
+	cfg.Sections = append(cfg.Sections, "seguridad-datos")
+	out, err := RenderGuide(cfg, &Settings{ContextDir: "docs/ctx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := string(out)
+	for _, want := range []string{".bitacora/docs/ctx/seguridad-datos/", "`segu`", "Para las demás secciones (`seguridad-datos`)", "`interna`"} {
+		if !strings.Contains(g, want) {
+			t.Fatalf("guide does not contain %q", want)
+		}
 	}
 }
