@@ -17,8 +17,8 @@ necesitaría saber, regístralo como entrada.
 
 | Sección | Carpeta | Prefijo de ID | Qué va aquí |
 |---|---|---|---|
-| `logica-negocio` | `.bitacora/context/logica-negocio/` | `neg` | Reglas del dominio: entidades, estados, validaciones, cálculos y flujos que el sistema debe cumplir. |
-| `decisiones-tecnicas` | `.bitacora/context/decisiones-tecnicas/` | `tec` | Elecciones técnicas y su porqué: lenguaje, frameworks, librerías, almacenamiento, pruebas, despliegue. |
+| `logica-negocio` | `.bitacora/context/logica-negocio/` | `bus` | Reglas del dominio: entidades, estados, validaciones, cálculos y flujos que el sistema debe cumplir. |
+| `decisiones-tecnicas` | `.bitacora/context/decisiones-tecnicas/` | `tech` | Elecciones técnicas y su porqué: lenguaje, frameworks, librerías, almacenamiento, pruebas, despliegue. |
 | `arquitectura` | `.bitacora/context/arquitectura/` | `arch` | Estructura del sistema: componentes, responsabilidades, dependencias, integraciones y flujo de datos. |
 | `convenciones` | `.bitacora/context/convenciones/` | `conv` | Cómo se escribe el código aquí: estructura, nombrado, errores, logging, pruebas, commits. |
 
@@ -31,9 +31,9 @@ Archivo: `.bitacora/context/<sección>/<id>.md`
 
 ```markdown
 ---
-id: neg-01JD8K3Q7ZB4M2N6P9R5S1T0VW
+id: bus-01JD8K3Q7ZB4M2N6P9R5S1T0VW
 section: logica-negocio
-status: vigente
+status: active
 layer: interna
 supersedes: []
 scope: [ruta/del/modulo]
@@ -57,7 +57,7 @@ Campos:
 - `id`: prefijo de la sección + `-` + identificador único en mayúsculas
   (p. ej. un ULID). Debe coincidir con el nombre del archivo y no reutilizarse.
 - `section`: una de las secciones de la tabla; debe coincidir con la carpeta.
-- `status`: `vigente` o `reemplazada`.
+- `status`: `active` (vigente) o `superseded` (reemplazada).
 - `layer`: una de las capas de arriba.
 - `supersedes`: IDs de entradas que esta reemplaza (vacío si ninguna).
 - `scope`: rutas, módulos o servicios a los que aplica.
@@ -73,7 +73,7 @@ Campos:
 3. **No dupliques.** Antes de crear, busca entradas existentes sobre el mismo
    tema. Si una entrada vigente es incorrecta u obsoleta, no la borres ni la
    reescribas: crea una nueva con `supersedes: [<id>]` y cambia la anterior a
-   `status: reemplazada` (o usa `bita supersede <id> --by <id>`).
+   `status: superseded` (o usa `bita supersede <id> --by <id>`).
 4. **Explica el porqué**, no solo el qué: el código ya dice el qué.
 5. **Nada de secretos** (tokens, contraseñas, datos personales).
 6. **No toques archivos fuera de `.bitacora/context/`** al llenar el contexto.
