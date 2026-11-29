@@ -15,6 +15,63 @@ const DefaultContextDir = "context"
 type Settings struct {
 	// ContextDir is the sections folder, relative to .bitacora/.
 	ContextDir string `json:"contextDir"`
+	// Review configures the semantic review of bita check. It is shared with
+	// the team through the package repo, so it never holds credentials.
+	Review *ReviewSettings `json:"review,omitempty"`
+}
+
+// Semantic review providers.
+const (
+	// ReviewClaude uses the Claude API (credentials from ANTHROPIC_API_KEY or
+	// an `ant auth login` profile). It is the default.
+	ReviewClaude = "claude"
+	// ReviewCommand runs an external command that speaks JSON over stdin/stdout.
+	ReviewCommand = "command"
+	// ReviewNone disables the semantic review.
+	ReviewNone = "none"
+)
+
+// Confidence levels of semantic findings, highest first.
+var ConfidenceLevels = []string{"alta", "media", "baja"}
+
+var reviewEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// ReviewSettings configure the semantic review. Empty fields take defaults.
+type ReviewSettings struct {
+	// Provider is claude (default), command or none.
+	Provider string `json:"provider,omitempty"`
+	// Model and Effort apply to the claude provider.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Command is the program and arguments of the command provider.
+	Command []string `json:"command,omitempty"`
+	// MinConfidence hides findings below it: alta, media (default) or baja.
+	MinConfidence string `json:"minConfidence,omitempty"`
+	// MaxRelated caps the related entries compared with each changed entry.
+	MaxRelated int `json:"maxRelated,omitempty"`
+}
+
+// Validate checks the review settings.
+func (r *ReviewSettings) Validate() error {
+	switch r.Provider {
+	case "", ReviewClaude, ReviewNone:
+	case ReviewCommand:
+		if len(r.Command) == 0 || strings.TrimSpace(r.Command[0]) == "" {
+			return fmt.Errorf("%s: review.command es obligatorio con provider %q", SettingsFile, ReviewCommand)
+		}
+	default:
+		return fmt.Errorf("%s: review.provider %q inválido (usa %s, %s o %s)", SettingsFile, r.Provider, ReviewClaude, ReviewCommand, ReviewNone)
+	}
+	if r.Effort != "" && !reviewEfforts[r.Effort] {
+		return fmt.Errorf("%s: review.effort %q inválido (usa low, medium, high, xhigh o max)", SettingsFile, r.Effort)
+	}
+	if r.MinConfidence != "" && !contains(ConfidenceLevels, r.MinConfidence) {
+		return fmt.Errorf("%s: review.minConfidence %q inválido (usa %s)", SettingsFile, r.MinConfidence, strings.Join(ConfidenceLevels, ", "))
+	}
+	if r.MaxRelated < 0 {
+		return fmt.Errorf("%s: review.maxRelated no puede ser negativo", SettingsFile)
+	}
+	return nil
 }
 
 // DefaultSettings returns the default settings.
@@ -34,6 +91,9 @@ func (s *Settings) Validate() error {
 	clean := filepath.Clean(d)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%s: contextDir %q debe quedar dentro de %s/", SettingsFile, d, Dir)
+	}
+	if s.Review != nil {
+		return s.Review.Validate()
 	}
 	return nil
 }

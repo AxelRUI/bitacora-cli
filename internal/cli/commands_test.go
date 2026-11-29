@@ -18,14 +18,8 @@ func execute(args ...string) (string, error) {
 
 func TestCommandsReturnPlaceholder(t *testing.T) {
 	cases := [][]string{
-		{"clone", "pagos"},
-		{"sync"},
-		{"new", "arquitectura"},
-		{"supersede", "tech-01", "--by", "arch-01"},
 		{"status"},
 		{"diff"},
-		{"check"},
-		{"resolve"},
 		{"review"},
 		{"review", "prop-1"},
 		{"history", "arch-01"},
@@ -48,6 +42,11 @@ func TestCommandsRejectInvalidArgs(t *testing.T) {
 	cases := [][]string{
 		{"new"},
 		{"clone"},
+		{"clone", "a", "b", "c"},
+		{"sync", "extra"},
+		{"resolve", "extra"},
+		{"check", "extra"},
+		{"supersede", "tech-01", "arch-01"},
 		{"history"},
 		{"supersede", "tech-01"},
 		{"propose"},

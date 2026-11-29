@@ -144,3 +144,12 @@ func (v view) supersededBy(id string) []string {
 	}
 	return out
 }
+
+// LoadSnapshot reads the package as it is in commit sha (see loadSnapshot).
+func LoadSnapshot(repo *git.Repo, sha string) (*Snapshot, error) { return loadSnapshot(repo, sha) }
+
+// Get returns the valid entry with the given ID in the snapshot.
+func (s *Snapshot) Get(id string) (*bitpkg.Entry, bool) {
+	e, ok := s.byID[id]
+	return e, ok
+}

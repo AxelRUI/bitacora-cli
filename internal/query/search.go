@@ -165,3 +165,7 @@ func truncate(s string) string {
 	}
 	return string(r[:snippetMax-1]) + "…"
 }
+
+// Terms splits text into distinct case- and accent-folded words of 2+
+// characters, as the search does.
+func Terms(text string) []string { return terms(text) }

@@ -11,6 +11,7 @@ package cli
 // To add a command: write both functions here and register it in root.go.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -36,6 +38,7 @@ import (
 	"github.com/mothylag/bitacora/internal/mcpserver"
 	"github.com/mothylag/bitacora/internal/proposal"
 	"github.com/mothylag/bitacora/internal/query"
+	"github.com/mothylag/bitacora/internal/review"
 	"github.com/mothylag/bitacora/internal/store"
 	"github.com/mothylag/bitacora/internal/version"
 )
@@ -171,93 +174,339 @@ func writeProjectRepoAdvice(b *strings.Builder, p bitpkg.ProjectRepo) {
 
 func newCloneCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "clone <paquete>",
+		Use:   "clone <origen> [directorio]",
 		Short: "Descarga un paquete de contexto existente",
-		Long: `Clona localmente un paquete de contexto existente para poder consultarlo
-y proponer cambios.`,
-		Example: "  bita clone pagos",
-		Args:    cobra.ExactArgs(1),
+		Long: `Clona un paquete de contexto existente en .bitacora/ del directorio indicado
+(por defecto, el actual) para consultarlo y proponer cambios. El origen es la
+URL git del repositorio del paquete (SSH o HTTPS) o una ruta local.
+
+El paquete queda en su propio repositorio (.bitacora/.git), en la versión
+actual (rama main), con el origen registrado para que bita sync traiga las
+versiones nuevas. bita nunca modifica el repositorio de código del proyecto;
+si existe y no ignora .bitacora/, clone te indica cómo ignorarlo.
+
+Las credenciales nunca van en la URL: usa SSH o un helper de credenciales de
+git.`,
+		Example: "  bita clone git@github.com:empresa/contexto-pagos.git\n" +
+			"  bita clone https://git.empresa.com/contexto/pagos.git servicio-pagos\n" +
+			"  bita clone ../contexto-pagos",
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runClone(args[0])
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			if len(args) == 2 {
+				dir = filepath.Join(dir, args[1])
+			}
+			out, err := runClone(dir, args[0])
 			return printResult(cmd, out, err)
 		},
 	}
 }
 
-func runClone(pkg string) (string, error) {
-	return notImplemented("clone", "paquete="+pkg), nil
+func runClone(dir, source string) (string, error) {
+	res, err := bitpkg.Clone(dir, source)
+	if err != nil {
+		return "", err
+	}
+	ctxDir := filepath.ToSlash(filepath.Join(bitpkg.Dir, filepath.Clean(res.Settings.ContextDir)))
+	latest := res.Latest
+	if latest == "" {
+		latest = "sin versiones publicadas todavía"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "✔ Paquete %q clonado en %s\n", res.Config.Name, bitpkg.PackagePath(dir))
+	fmt.Fprintf(&b, "  origen:    %s\n", bitpkg.RedactSource(source))
+	fmt.Fprintf(&b, "  versión:   %s\n", latest)
+	fmt.Fprintf(&b, "  secciones (%s): %s\n", ctxDir, strings.Join(res.Config.Sections, ", "))
+	fmt.Fprintf(&b, "  entradas:  %d", res.Entries)
+	if res.CreatedSettings {
+		fmt.Fprintf(&b, "\n  ⚠ faltaba %s/%s; se creó con valores por defecto", bitpkg.Dir, bitpkg.SettingsFile)
+	}
+	if len(res.Problems) > 0 {
+		fmt.Fprintf(&b, "\n\n⚠ Entradas inválidas (%d):", len(res.Problems))
+		for _, p := range res.Problems {
+			fmt.Fprintf(&b, "\n  %s", p.Error())
+		}
+	}
+	writeProjectRepoAdvice(&b, res.Project)
+	b.WriteString("\n\nSiguientes pasos: crea una entrada con bita new <sección> y trae versiones\nnuevas con bita sync.")
+	return b.String(), nil
 }
 
 // --- sync -------------------------------------------------------------------
+
+// errSyncConflicts is returned after printing sync's output when the
+// proposal could not be updated because of structural conflicts.
+var errSyncConflicts = errors.New("la propuesta no se actualizó por conflictos estructurales")
 
 func newSyncCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "sync",
 		Short: "Trae la versión actual y actualiza la propuesta en curso",
-		Long: `Descarga la versión publicada más reciente del paquete y rebasa sobre ella
-la propuesta en curso. Si alguien modificó las mismas entradas, reporta
-conflictos estructurales para resolverlos con 'bita resolve'.`,
+		Long: `Trae la versión más reciente del paquete desde su origen (si se clonó con
+bita clone) y actualiza main hasta ella. Si estás en una propuesta, integra la
+versión actual en ella con un merge de tres vías, de modo que quede basada en
+la versión actual.
+
+Tus cambios sin proponer se conservan, salvo que toquen las mismas entradas
+que llegan: en ese caso sync no cambia nada y te pide proponerlos o
+descartarlos. Si la propuesta y la versión actual modificaron las mismas
+entradas, reporta los conflictos estructurales para resolverlos con
+'bita resolve' y deja la propuesta como estaba.`,
 		Example: "  bita sync",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runSync()
-			return printResult(cmd, out, err)
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			out, err := runSync(dir)
+			if out != "" {
+				if _, perr := fmt.Fprintln(cmd.OutOrStdout(), out); perr != nil {
+					return perr
+				}
+			}
+			return err
 		},
 	}
 }
 
-func runSync() (string, error) {
-	return notImplemented("sync", ""), nil
+func runSync(dir string) (string, error) {
+	w, st, err := openWorkspace(dir)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	res, err := w.Sync()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	switch {
+	case res.Remote == "":
+		fmt.Fprintf(&b, "Paquete local (sin origen remoto): la versión actual es %s.", res.Version)
+	case res.MainUpdated:
+		fmt.Fprintf(&b, "✔ Versión actual traída de %s: %s\n", res.Remote, res.Version)
+		writeChanges(&b, res.MainChanges)
+	case res.MainAhead:
+		fmt.Fprintf(&b, "⚠ Tu main local tiene versiones que %s no tiene (versión local: %s).", res.Remote, res.Version)
+	default:
+		fmt.Fprintf(&b, "✔ Ya tienes la versión actual de %s: %s.", res.Remote, res.Version)
+	}
+	p := res.Proposal
+	if p == nil {
+		return strings.TrimRight(b.String(), "\n"), nil
+	}
+	b.WriteString("\n\n")
+	switch {
+	case len(res.Conflicts) > 0:
+		fmt.Fprintf(&b, "⚠ La propuesta %s tiene conflictos estructurales con la versión %s:\n", p.ID(), res.Version)
+		fmt.Fprintf(&b, "  estas entradas cambiaron en la propuesta y en la versión actual:\n  %s\n", strings.Join(res.Conflicts, "\n  "))
+		b.WriteString("La propuesta quedó como estaba. Resuélvelos entrada por entrada con bita resolve.")
+		return b.String(), errSyncConflicts
+	case res.ProposalUpdated:
+		fmt.Fprintf(&b, "✔ Propuesta %s actualizada sobre la versión %s", p.ID(), res.Version)
+	default:
+		fmt.Fprintf(&b, "✔ La propuesta %s ya está basada en la versión actual (%s)", p.ID(), res.Version)
+	}
+	writeChanges(&b, res.ProposalChanges)
+	return strings.TrimRight(b.String(), "\n"), nil
 }
 
 // --- new --------------------------------------------------------------------
 
 func newNewCmd() *cobra.Command {
-	return &cobra.Command{
+	var layer, title string
+	var noEdit bool
+	cmd := &cobra.Command{
 		Use:   "new <sección>",
 		Short: "Crea una entrada nueva en una sección",
 		Long: `Crea una entrada desde plantilla en la sección indicada, con un ID estable
-generado automáticamente, y abre el editor para completarla.
+generado automáticamente (prefijo de la sección + ULID), y abre el editor
+($VISUAL o $EDITOR) para completarla. Al cerrar el editor valida la entrada.
 
 La entrada es un archivo Markdown con frontmatter (id, section, status, layer,
-supersedes, scope, tags, author).`,
-		Example: "  bita new arquitectura\n  bita new decisiones-tecnicas",
-		Args:    cobra.ExactArgs(1),
+supersedes, scope, tags, author). El autor es tu user.email de git; la capa,
+si no indicas --layer, es la más restrictiva del paquete.
+
+La entrada queda como cambio local: revísala con bita status y envíala con
+bita propose.`,
+		Example: "  bita new arquitectura\n" +
+			"  bita new decisiones-tecnicas --title \"Los servicios internos usan gRPC\"\n" +
+			"  bita new convenciones --layer publica --no-edit",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runNew(args[0])
-			return printResult(cmd, out, err)
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			res, err := runNew(dir, args[0], layer, title)
+			if err != nil {
+				return err
+			}
+			editor := editorCommand()
+			if noEdit || editor == "" {
+				out := res.summary()
+				if !noEdit {
+					out += "\n\nNo hay editor configurado ($VISUAL o $EDITOR); edítala directamente."
+				}
+				return printResult(cmd, out, nil)
+			}
+			if err := runEditor(editor, res.Path, cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {
+				return fmt.Errorf("%s\nel editor falló: %w", res.summary(), err)
+			}
+			return printResult(cmd, res.summary()+"\n"+checkNewEntry(dir, res), nil)
 		},
 	}
+	cmd.Flags().StringVar(&layer, "layer", "", "capa de visibilidad (por defecto la más restrictiva)")
+	cmd.Flags().StringVar(&title, "title", "", "título de la entrada (una línea, afirmativo)")
+	cmd.Flags().BoolVar(&noEdit, "no-edit", false, "no abrir el editor")
+	return cmd
 }
 
-func runNew(section string) (string, error) {
-	return notImplemented("new", "sección="+section), nil
+// newResult is an entry created by runNew.
+type newResult struct {
+	ID, Section, Layer string
+	// Path is absolute; Rel is relative to the project directory.
+	Path, Rel string
+}
+
+func (r *newResult) summary() string {
+	return fmt.Sprintf("✔ Entrada %s creada en %s (capa %s)", r.ID, r.Rel, r.Layer)
+}
+
+func runNew(dir, section, layer, title string) (*newResult, error) {
+	w, st, err := openWorkspace(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	author, err := w.Identity()
+	if err != nil {
+		return nil, err
+	}
+	if layer == "" {
+		layer = w.Config.Layers[len(w.Config.Layers)-1]
+	}
+	id, path, err := bitpkg.CreateEntry(dir, w.Config, w.Settings, bitpkg.NewEntryOptions{
+		Section: section, Layer: layer, Title: title, Author: author,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		rel = path
+	}
+	return &newResult{ID: id, Section: section, Layer: layer, Path: path, Rel: filepath.ToSlash(rel)}, nil
+}
+
+// checkNewEntry validates the entry after editing and describes the result.
+func checkNewEntry(dir string, r *newResult) string {
+	cfg, err := bitpkg.LoadConfig(dir)
+	if err != nil {
+		return "⚠ " + err.Error()
+	}
+	data, err := os.ReadFile(r.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "⚠ El archivo ya no existe; no se creó ninguna entrada."
+	}
+	if err != nil {
+		return "⚠ " + err.Error()
+	}
+	e, err := bitpkg.ParseEntry(data)
+	if err == nil {
+		err = e.Validate(cfg, filepath.Base(filepath.Dir(r.Path)), filepath.Base(r.Path))
+	}
+	if err != nil {
+		return fmt.Sprintf("⚠ La entrada no es válida: %v\n  Corrígela en %s antes de proponerla.", err, r.Rel)
+	}
+	if e.Title == bitpkg.NewEntryTitle {
+		return "⚠ La entrada conserva el título de la plantilla; cámbialo por uno específico y afirmativo."
+	}
+	return fmt.Sprintf("✔ Formato válido: %q\nSiguiente paso: bita propose -m \"...\"", e.Title)
+}
+
+// editorCommand returns the user's editor ($VISUAL, then $EDITOR) or "".
+func editorCommand() string {
+	for _, v := range []string{"VISUAL", "EDITOR"} {
+		if e := strings.TrimSpace(os.Getenv(v)); e != "" {
+			return e
+		}
+	}
+	return ""
+}
+
+// runEditor opens path in editor, which may include arguments (e.g.
+// "code --wait"), attached to the terminal.
+func runEditor(editor, path string, stdout, stderr io.Writer) error {
+	parts := strings.Fields(editor)
+	c := exec.Command(parts[0], append(parts[1:], path)...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, stdout, stderr
+	return c.Run()
 }
 
 // --- supersede --------------------------------------------------------------
 
 func newSupersedeCmd() *cobra.Command {
-	var by string
+	var by, reason string
 	cmd := &cobra.Command{
 		Use:   "supersede <id> --by <id>",
 		Short: "Marca una entrada como reemplazada por otra",
-		Long: `Marca la entrada <id> como 'superseded' (reemplazada) y registra en la entrada indicada
-por --by que la reemplaza. La entrada reemplazada no se borra: queda como
-historia junto con su motivo. Este cambio implica un incremento mayor de versión.`,
-		Example: "  bita supersede tech-01J9X2 --by arch-01JD8K",
-		Args:    cobra.ExactArgs(1),
+		Long: `Marca la entrada <id> como 'superseded' (reemplazada) y registra en la entrada
+indicada por --by que la reemplaza (campo supersedes). La entrada reemplazada
+no se borra: queda como historia, y con --reason se le agrega el motivo.
+
+Ambas entradas deben existir; la que reemplaza debe estar vigente (active).
+El cambio queda local hasta que lo envíes con bita propose, e implica un
+incremento mayor de versión.`,
+		Example: "  bita supersede tech-01J9X2 --by arch-01JD8K\n" +
+			"  bita supersede tech-01J9X2 --by arch-01JD8K --reason \"Migramos la comunicación interna a gRPC\"",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runSupersede(args[0], by)
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			out, err := runSupersede(dir, args[0], by, reason)
 			return printResult(cmd, out, err)
 		},
 	}
 	cmd.Flags().StringVar(&by, "by", "", "ID de la entrada que reemplaza a <id>")
+	cmd.Flags().StringVar(&reason, "reason", "", "motivo del reemplazo (se agrega a la entrada reemplazada)")
 	_ = cmd.MarkFlagRequired("by")
 	return cmd
 }
 
-func runSupersede(id, by string) (string, error) {
-	return notImplemented("supersede", fmt.Sprintf("id=%s by=%s", id, by)), nil
+func runSupersede(dir, id, by, reason string) (string, error) {
+	cfg, err := bitpkg.LoadConfig(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("no hay un paquete de Bitácora en %s; ejecuta bita init", dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	settings, err := bitpkg.LoadSettings(dir)
+	if err != nil {
+		return "", err
+	}
+	res, err := bitpkg.Supersede(dir, cfg, settings, strings.TrimSpace(id), strings.TrimSpace(by), reason)
+	if err != nil {
+		return "", err
+	}
+	if !res.Changed {
+		return fmt.Sprintf("✔ %s ya está reemplazada por %s; nada que hacer", id, by), nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "✔ %s reemplazada por %s\n", id, by)
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(tw, "  ⇢ %s\t%s\tstatus: %s\t%s\n", id, res.Old.Section, res.Old.Status, res.Old.Title)
+	fmt.Fprintf(tw, "  ~ %s\t%s\tsupersedes: %s\t%s\n", by, res.New.Section, strings.Join(res.New.Supersedes, ", "), res.New.Title)
+	tw.Flush()
+	b.WriteString("\nCambio local (incremento mayor de versión). Envíalo con bita propose -m \"...\".")
+	return b.String(), nil
 }
 
 // --- status -----------------------------------------------------------------
@@ -302,27 +551,160 @@ func runDiff() (string, error) {
 
 // --- check ------------------------------------------------------------------
 
+// errCheckFailed is returned after printing check's report when there are
+// invalid entries.
+var errCheckFailed = errors.New("hay entradas inválidas")
+
 func newCheckCmd() *cobra.Command {
-	return &cobra.Command{
+	var local bool
+	cmd := &cobra.Command{
 		Use:   "check",
 		Short: "Valida las entradas y busca conflictos semánticos",
-		Long: `Ejecuta la validación local (frontmatter válido, ID único, supersedes
-apuntando a entradas existentes, sección y capa válidas) y una revisión
-semántica previa contra la versión actual: contradicciones, duplicados y
-refinamientos, en todas las secciones.
+		Long: `Ejecuta la validación local de todas las entradas (frontmatter válido, ID
+único, sección y capa declaradas, supersedes apuntando a entradas existentes)
+y avisa de incoherencias entre ellas (p. ej. una entrada reemplazada que sigue
+vigente).
 
-Los hallazgos son sugerencias: nunca se aplica una resolución sin aprobación humana.`,
-		Example: "  bita check",
+Luego hace una revisión semántica previa de las entradas nuevas o modificadas
+respecto a la versión actual: para cada una busca entradas relacionadas en
+todas las secciones (por tags, scope, sección y texto) y un revisor las
+compara en busca de contradicciones, duplicados y refinamientos. Solo se
+analiza lo que cambió, para mantener el costo bajo.
+
+El revisor se configura en .bitacora/settings.json (review):
+  provider       claude (por defecto), command o none
+  model, effort  para claude (por defecto ` + review.DefaultModel + `, effort ` + review.DefaultEffort + `)
+  command        programa externo que recibe y devuelve JSON (cualquier
+                 proveedor o modelo local)
+  minConfidence  alta, media (por defecto) o baja
+  maxRelated     entradas relacionadas por entrada (por defecto 5)
+
+Con claude, las credenciales vienen de ANTHROPIC_API_KEY o de ant auth login;
+nunca de flags ni de settings.json. Sin credenciales, check hace la validación
+local e indica que omitió la revisión semántica.
+
+Los hallazgos son sugerencias: nunca se aplica una resolución sin aprobación
+humana. check falla solo si hay entradas inválidas.`,
+		Example: "  bita check\n  bita check --local",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runCheck()
-			return printResult(cmd, out, err)
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			out, err := runCheck(ctx, dir, local, nil)
+			if out != "" {
+				if _, perr := fmt.Fprintln(cmd.OutOrStdout(), out); perr != nil {
+					return perr
+				}
+			}
+			return err
 		},
 	}
+	cmd.Flags().BoolVar(&local, "local", false, "solo validación local, sin revisión semántica")
+	return cmd
 }
 
-func runCheck() (string, error) {
-	return notImplemented("check", ""), nil
+// runCheck checks the package at dir. reviewer overrides the one configured
+// in settings.json (tests); local skips the semantic review.
+func runCheck(ctx context.Context, dir string, local bool, reviewer review.Reviewer) (string, error) {
+	w, st, err := openWorkspace(dir)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	rs := w.Settings.Review
+	if rs == nil {
+		rs = &bitpkg.ReviewSettings{}
+	}
+	opts := review.Options{Reviewer: reviewer, MinConfidence: rs.MinConfidence, MaxRelated: rs.MaxRelated}
+	switch {
+	case local:
+		opts.Reviewer, opts.SkipReason = nil, "se pidió --local"
+	case reviewer == nil:
+		opts.Reviewer, opts.SkipReason = review.FromSettings(rs)
+	}
+	rep, err := review.Check(ctx, dir, w.Config, w.Settings, w.Repo, opts)
+	if err != nil {
+		return "", err
+	}
+	out := formatCheck(rep)
+	if !rep.OK() {
+		return out, errCheckFailed
+	}
+	return out, nil
+}
+
+var findingNames = map[review.Kind]string{
+	review.Contradiction: "Posible contradicción",
+	review.Duplicate:     "Posible duplicado",
+	review.Refinement:    "Posible refinamiento",
+}
+
+func formatCheck(rep *review.Report) string {
+	base := rep.Version
+	if base == "" {
+		base = "sin publicar"
+	}
+	var b strings.Builder
+	if rep.OK() {
+		fmt.Fprintf(&b, "✔ Formato válido (%d entradas)\n", rep.Entries)
+	} else {
+		fmt.Fprintf(&b, "✘ Entradas inválidas (%d):\n", len(rep.Problems))
+		for _, p := range rep.Problems {
+			fmt.Fprintf(&b, "  %s\n", p.Error())
+		}
+	}
+	if len(rep.Warnings) > 0 {
+		fmt.Fprintf(&b, "\n⚠ Avisos (%d):\n", len(rep.Warnings))
+		for _, wmsg := range rep.Warnings {
+			fmt.Fprintf(&b, "  %s\n", wmsg)
+		}
+	}
+
+	b.WriteString("\n")
+	switch {
+	case len(rep.Changed) == 0:
+		fmt.Fprintf(&b, "Sin entradas nuevas ni modificadas respecto a la versión actual (%s): nada que revisar semánticamente.", base)
+		return b.String()
+	case rep.Skipped != "":
+		fmt.Fprintf(&b, "⚠ Revisión semántica omitida: %s\n", rep.Skipped)
+		fmt.Fprintf(&b, "  %d entrada(s) cambiada(s) respecto a %s; %d con entradas relacionadas por revisar.", len(rep.Changed), base, len(rep.Items))
+		return b.String()
+	}
+	related := 0
+	entries := map[string]*bitpkg.Entry{}
+	for _, it := range rep.Items {
+		related += len(it.Related)
+		entries[it.Entry.ID] = it.Entry
+		for _, r := range it.Related {
+			entries[r.ID] = r
+		}
+	}
+	fmt.Fprintf(&b, "Revisión semántica (%s) contra la versión %s: %d entrada(s) cambiada(s), %d comparación(es)\n",
+		rep.Reviewer, base, len(rep.Changed), related)
+	if len(rep.Findings) == 0 {
+		b.WriteString("✔ Sin hallazgos")
+	}
+	for i, f := range rep.Findings {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		rel := entries[f.Related]
+		fmt.Fprintf(&b, "⚠ %s entre %s y %s (%s), confianza %s:\n", findingNames[f.Kind], f.Entry, f.Related, rel.Section, f.Confidence)
+		fmt.Fprintf(&b, "  %q\n", rel.Title)
+		fmt.Fprintf(&b, "  %s\n", f.Explanation)
+		fmt.Fprintf(&b, "  Sugerencia: %s\n", f.Suggestion)
+	}
+	if rep.Hidden > 0 {
+		fmt.Fprintf(&b, "\n(%d hallazgo(s) de menor confianza ocultos; ajusta review.minConfidence en %s)", rep.Hidden, bitpkg.SettingsFile)
+	}
+	if len(rep.Findings) > 0 {
+		b.WriteString("\nLos hallazgos son sugerencias: decide tú si cambias algo.")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // --- propose ----------------------------------------------------------------
@@ -441,24 +823,282 @@ func writeChanges(b *strings.Builder, changes []proposal.Change) {
 
 // --- resolve ----------------------------------------------------------------
 
+// errResolveCancelled means the user left resolve before finishing.
+var errResolveCancelled = errors.New("resolución cancelada; no se cambió nada")
+
 func newResolveCmd() *cobra.Command {
-	return &cobra.Command{
+	var keep []string
+	cmd := &cobra.Command{
 		Use:   "resolve",
 		Short: "Resuelve conflictos de forma interactiva, entrada por entrada",
-		Long: `Recorre los conflictos estructurales (ediciones concurrentes) y semánticos
-pendientes, uno por entrada, y permite elegir una versión, la otra o una
-combinación. Cada resolución queda registrada.`,
-		Example: "  bita resolve",
-		Args:    cobra.NoArgs,
+		Long: `Resuelve los conflictos estructurales de la propuesta en curso con la versión
+actual: entradas que la propuesta y la versión actual modificaron desde la
+base de la propuesta (los reporta bita sync).
+
+Para cada entrada muestra en qué difieren y te deja elegir:
+  [p] la versión de la propuesta
+  [a] la versión actual (descarta tu cambio en esa entrada)
+  [c] combinarlas en el editor ($VISUAL o $EDITOR), partiendo de ambas
+      versiones con marcadores de conflicto; al guardar se valida la entrada
+
+Nada cambia hasta decidir todas: entonces integra la versión actual en la
+propuesta, que queda basada en ella, y registra cada decisión en la
+auditoría de la propuesta. Si cancelas (q), no se cambia nada.
+
+Sin terminal, indica las decisiones con --keep: "propuesta" o "actual" para
+todas, o <id>=propuesta|actual por entrada (repetible).`,
+		Example: "  bita resolve\n" +
+			"  bita resolve --keep actual\n" +
+			"  bita resolve --keep arch-01JD8K=propuesta --keep tech-01J9X2=actual",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := runResolve()
+			dir, err := cwd()
+			if err != nil {
+				return err
+			}
+			ui := &resolveUI{in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout(), interactive: isTerminal(os.Stdin)}
+			if editor := editorCommand(); editor != "" {
+				ui.edit = func(path string) error { return runEditor(editor, path, cmd.OutOrStdout(), cmd.ErrOrStderr()) }
+			}
+			out, err := runResolve(dir, keep, ui)
 			return printResult(cmd, out, err)
 		},
 	}
+	cmd.Flags().StringArrayVar(&keep, "keep", nil, `decisión sin preguntar: "propuesta", "actual" o <id>=propuesta|actual`)
+	return cmd
 }
 
-func runResolve() (string, error) {
-	return notImplemented("resolve", ""), nil
+// resolveUI is how resolve talks to the person. edit opens a file in their
+// editor (nil when none is configured).
+type resolveUI struct {
+	in          *bufio.Reader
+	out         io.Writer
+	interactive bool
+	edit        func(path string) error
+}
+
+// isTerminal reports whether f is a character device (an interactive terminal).
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func runResolve(dir string, keep []string, ui *resolveUI) (string, error) {
+	w, st, err := openWorkspace(dir)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	s, err := w.Conflicts()
+	if err != nil {
+		return "", err
+	}
+	p := s.Proposal
+	switch {
+	case s.UpToDate:
+		return fmt.Sprintf("✔ La propuesta %s ya está basada en la versión actual (%s); no hay conflictos.", p.ID(), s.Version), nil
+	case len(s.Conflicts) == 0:
+		return fmt.Sprintf("✔ La propuesta %s no tiene conflictos con la versión %s; actualízala con bita sync.", p.ID(), s.Version), nil
+	}
+
+	choices, err := parseKeep(s, keep)
+	if err != nil {
+		return "", err
+	}
+	var pending []*proposal.Conflict
+	for _, c := range s.Conflicts {
+		if _, ok := choices[c.Path]; !ok {
+			pending = append(pending, c)
+		}
+	}
+	if len(pending) > 0 && !ui.interactive {
+		labels := make([]string, len(pending))
+		for i, c := range pending {
+			labels[i] = c.Label()
+		}
+		return "", fmt.Errorf("faltan conflictos por resolver: %s\nEjecuta bita resolve en una terminal o decide con --keep <id>=propuesta|actual", strings.Join(labels, ", "))
+	}
+	if len(pending) > 0 {
+		fmt.Fprintf(ui.out, "La propuesta %s tiene %d conflicto(s) estructural(es) con la versión %s.\n", p.ID(), len(s.Conflicts), s.Version)
+		for i, c := range pending {
+			r, err := promptConflict(w, c, i+1, len(pending), ui)
+			if err != nil {
+				return "", err
+			}
+			choices[c.Path] = r
+		}
+		fmt.Fprintln(ui.out)
+	}
+
+	res, err := w.Resolve(s, choices)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "✔ Conflictos resueltos; la propuesta %s quedó basada en la versión %s\n", p.ID(), res.Version)
+	b.WriteString("\nDecisiones:\n")
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, r := range res.Resolved {
+		fmt.Fprintf(tw, "  %s\t%s\n", r.Label, r.Choice)
+	}
+	tw.Flush()
+	writeChanges(&b, res.Changes)
+	fmt.Fprintf(&b, "\nCuando esté lista, apruébala con: bita approve %s", p.ID())
+	return b.String(), nil
+}
+
+// parseKeep turns --keep values into resolutions keyed by conflict path.
+func parseKeep(s *proposal.ResolveSession, keep []string) (map[string]proposal.Resolution, error) {
+	choices := map[string]proposal.Resolution{}
+	byLabel := map[string]*proposal.Conflict{}
+	labels := make([]string, len(s.Conflicts))
+	for i, c := range s.Conflicts {
+		byLabel[c.Label()] = c
+		labels[i] = c.Label()
+	}
+	parseChoice := func(v string) (proposal.Choice, error) {
+		switch ch := proposal.Choice(strings.TrimSpace(v)); ch {
+		case proposal.KeepProposal, proposal.KeepCurrent:
+			return ch, nil
+		}
+		return "", fmt.Errorf("--keep %q inválido: usa %s o %s (combinar solo es interactivo)", v, proposal.KeepProposal, proposal.KeepCurrent)
+	}
+	var all proposal.Choice
+	for _, k := range keep {
+		label, val, perEntry := strings.Cut(k, "=")
+		if !perEntry {
+			ch, err := parseChoice(k)
+			if err != nil {
+				return nil, err
+			}
+			all = ch
+			continue
+		}
+		ch, err := parseChoice(val)
+		if err != nil {
+			return nil, err
+		}
+		c, ok := byLabel[strings.TrimSpace(label)]
+		if !ok {
+			return nil, fmt.Errorf("--keep: %q no está en conflicto (conflictos: %s)", label, strings.Join(labels, ", "))
+		}
+		choices[c.Path] = proposal.Resolution{Choice: ch}
+	}
+	if all != "" {
+		for _, c := range s.Conflicts {
+			if _, ok := choices[c.Path]; !ok {
+				choices[c.Path] = proposal.Resolution{Choice: all}
+			}
+		}
+	}
+	return choices, nil
+}
+
+// promptConflict shows one conflict and asks until there is a valid decision.
+func promptConflict(w *proposal.Workspace, c *proposal.Conflict, n, total int, ui *resolveUI) (proposal.Resolution, error) {
+	where := c.Section
+	if where == "" {
+		where = "paquete"
+	}
+	fmt.Fprintf(ui.out, "\nConflicto %d/%d: %s (%s)\n", n, total, c.Label(), where)
+	fmt.Fprintf(ui.out, "  %s\n", c.Describe())
+	fmt.Fprintf(ui.out, "  %-15s %s\n", proposal.ProposalLabel+":", sideSummary(c.Proposal))
+	fmt.Fprintf(ui.out, "  %-15s %s\n", proposal.CurrentLabel+":", sideSummary(c.Current))
+	if h := conflictHunks(c.Merged); h != "" {
+		fmt.Fprintf(ui.out, "\n%s\n", h)
+	}
+	combined := c.Merged
+	for {
+		fmt.Fprint(ui.out, "\n[p] propuesta  [a] versión actual  [c] combinar en el editor  [q] cancelar\n> ")
+		line, err := ui.in.ReadString('\n')
+		if err != nil && line == "" {
+			return proposal.Resolution{}, errResolveCancelled
+		}
+		var r proposal.Resolution
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "p", "propuesta":
+			r.Choice = proposal.KeepProposal
+		case "a", "actual":
+			r.Choice = proposal.KeepCurrent
+		case "c", "combinar":
+			if ui.edit == nil {
+				fmt.Fprintln(ui.out, "⚠ No hay editor configurado ($VISUAL o $EDITOR); elige una versión o configura uno.")
+				continue
+			}
+			edited, err := editCombined(c, combined, ui.edit)
+			if err != nil {
+				fmt.Fprintf(ui.out, "⚠ %v\n", err)
+				continue
+			}
+			combined = edited // a retry starts from the last edit
+			r = proposal.Resolution{Choice: proposal.Combine, Content: edited}
+		case "q", "cancelar":
+			return proposal.Resolution{}, errResolveCancelled
+		default:
+			fmt.Fprintln(ui.out, "⚠ Responde p, a, c o q.")
+			continue
+		}
+		content, err := c.Content(r.Choice, r.Content)
+		if err == nil {
+			err = w.CheckResolution(c, content)
+		}
+		if err != nil {
+			fmt.Fprintf(ui.out, "⚠ Esa versión no es válida: %v\n", err)
+			continue
+		}
+		fmt.Fprintf(ui.out, "✔ %s: %s\n", c.Label(), r.Choice)
+		return r, nil
+	}
+}
+
+// editCombined lets the person edit start in their editor and returns the result.
+func editCombined(c *proposal.Conflict, start []byte, edit func(string) error) ([]byte, error) {
+	name := strings.NewReplacer("/", "-", "\\", "-").Replace(c.Label())
+	f, err := os.CreateTemp("", "bita-resolve-*-"+name)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	_, werr := f.Write(start)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return nil, werr
+	}
+	if err := edit(f.Name()); err != nil {
+		return nil, fmt.Errorf("el editor falló: %w", err)
+	}
+	return os.ReadFile(f.Name())
+}
+
+// sideSummary describes one side of a conflict in a line.
+func sideSummary(content []byte) string {
+	if content == nil {
+		return "(eliminada)"
+	}
+	if e, err := bitpkg.ParseEntry(content); err == nil {
+		return fmt.Sprintf("%q (status %s, capa %s)", e.Title, e.Status, e.Layer)
+	}
+	return fmt.Sprintf("%d bytes", len(content))
+}
+
+// conflictHunks returns only the marked regions of a merged file, indented.
+func conflictHunks(merged []byte) string {
+	var b strings.Builder
+	in := false
+	for _, line := range strings.Split(string(merged), "\n") {
+		if strings.HasPrefix(line, "<<<<<<<") {
+			in = true
+		}
+		if in {
+			b.WriteString("    " + line + "\n")
+		}
+		if strings.HasPrefix(line, ">>>>>>>") {
+			in = false
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // --- review -----------------------------------------------------------------

@@ -49,6 +49,8 @@ const (
 	ActionPropose = "propose"
 	ActionUpdate  = "update"
 	ActionApprove = "approve"
+	ActionSync    = "sync"
+	ActionResolve = "resolve"
 )
 
 // ProposalPrefix starts every proposal ID (prop-1, prop-2...).
@@ -149,6 +151,31 @@ func (s *Store) UpdateProposal(p *Proposal, actor, detail string) error {
 		return fmt.Errorf("propuesta %s: no está abierta", p.ID())
 	}
 	if err := addEvent(tx, now, p.Number, actor, ActionUpdate, detail); err != nil {
+		return err
+	}
+	p.UpdatedAt = now
+	return tx.Commit()
+}
+
+// RebaseProposal records that an open proposal was brought up to date with a
+// newer base (action ActionSync or ActionResolve): new base commit/version,
+// head and sections.
+func (s *Store) RebaseProposal(p *Proposal, actor, action, detail string) error {
+	now := s.now().UTC().Truncate(time.Second)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE proposals SET base_commit = ?, base_version = ?, head_commit = ?, sections = ?, updated_at = ? WHERE number = ? AND status = ?`,
+		p.BaseCommit, p.BaseVersion, p.HeadCommit, encodeList(p.Sections), now.Unix(), p.Number, ProposalOpen)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("propuesta %s: no está abierta", p.ID())
+	}
+	if err := addEvent(tx, now, p.Number, actor, action, detail); err != nil {
 		return err
 	}
 	p.UpdatedAt = now

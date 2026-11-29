@@ -134,13 +134,22 @@ func cleanEnv() []string {
 // Run executes `git <args...>` in the repo directory and returns stdout.
 // If git fails, the error includes stderr.
 func (r *Repo) Run(args ...string) (string, error) {
+	return r.run(nil, nil, args...)
+}
+
+// run executes git with extra environment variables (applied after the
+// redirect variables are stripped, so they may set GIT_INDEX_FILE) and stdin.
+func (r *Repo) run(env []string, stdin []byte, args ...string) (string, error) {
 	full := args
 	if r.gitDir != "" {
 		full = append([]string{"--git-dir=" + r.gitDir, "--work-tree=" + r.dir}, args...)
 	}
 	cmd := exec.Command("git", full...)
 	cmd.Dir = r.dir
-	cmd.Env = cleanEnv()
+	cmd.Env = append(cleanEnv(), env...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -457,20 +466,102 @@ func (r *Repo) MergeBase(a, b string) (string, error) {
 // touching the work tree, index or any ref. It returns the merged tree, or
 // the paths in conflict (and no tree) when the merge is not clean.
 func (r *Repo) MergeTree(ours, theirs string) (tree string, conflicts []string, err error) {
+	tree, conflicts, err = r.MergeTreeConflicted(ours, theirs)
+	if len(conflicts) > 0 {
+		tree = ""
+	}
+	return tree, conflicts, err
+}
+
+// MergeTreeConflicted is MergeTree but it also returns the tree when there
+// are conflicts: conflicted files hold git's conflict markers (or the
+// surviving side of a modify/delete conflict) and must be replaced before
+// committing, e.g. with TreeWith.
+func (r *Repo) MergeTreeConflicted(ours, theirs string) (tree string, conflicts []string, err error) {
 	out, err := r.Run("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ours, theirs)
 	if err != nil && !isExit(err, 1) {
 		return "", nil, err
 	}
 	parts := strings.Split(out, "\x00")
+	tree = strings.TrimSpace(parts[0])
 	if err == nil {
-		return strings.TrimSpace(parts[0]), nil, nil
+		return tree, nil, nil
 	}
+	seen := map[string]bool{}
 	for _, p := range parts[1:] {
-		if p != "" {
+		if p != "" && !seen[p] {
+			seen[p] = true
 			conflicts = append(conflicts, p)
 		}
 	}
-	return "", conflicts, nil
+	return tree, conflicts, nil
+}
+
+// TreeWith returns a new tree: tree with the given files replaced (or added)
+// with their content, or removed when the content is nil. It uses a
+// temporary index, so the repo's index and work tree are untouched.
+func (r *Repo) TreeWith(tree string, files map[string][]byte) (string, error) {
+	f, err := os.CreateTemp(r.gitDir, "bita-index-*")
+	if err != nil {
+		return "", err
+	}
+	index := f.Name()
+	f.Close()
+	os.Remove(index) // git creates it; an empty file is not a valid index
+	defer os.Remove(index)
+	env := []string{"GIT_INDEX_FILE=" + index}
+	if _, err := r.run(env, nil, "read-tree", tree); err != nil {
+		return "", err
+	}
+	for path, content := range files {
+		if content == nil {
+			if _, err := r.run(env, nil, "update-index", "--force-remove", "--", path); err != nil {
+				return "", err
+			}
+			continue
+		}
+		blob, err := r.run(nil, content, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		info := "100644," + strings.TrimSpace(blob) + "," + path
+		if _, err := r.run(env, nil, "update-index", "--add", "--cacheinfo", info); err != nil {
+			return "", err
+		}
+	}
+	out, err := r.run(env, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// MergeFile merges three versions of a file (nil = empty) and returns the
+// result with diff3-style conflict markers labeled with the given names, and
+// whether conflicts remain.
+func MergeFile(ours, base, theirs []byte, oursLabel, baseLabel, theirsLabel string) ([]byte, bool, error) {
+	dir, err := os.MkdirTemp("", "bita-merge-*")
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.RemoveAll(dir)
+	names := []string{"ours", "base", "theirs"}
+	for i, data := range [][]byte{ours, base, theirs} {
+		if err := os.WriteFile(filepath.Join(dir, names[i]), data, 0o600); err != nil {
+			return nil, false, err
+		}
+	}
+	tmp := &Repo{dir: dir}
+	out, err := tmp.Run("merge-file", "-p", "--diff3", "-L", oursLabel, "-L", baseLabel, "-L", theirsLabel, "ours", "base", "theirs")
+	if err != nil {
+		var cmdErr *CommandError
+		// Exit code = number of conflicts (positive); negative/>127 is an error.
+		if errors.As(err, &cmdErr) && cmdErr.ExitCode() > 0 && cmdErr.ExitCode() < 128 {
+			return []byte(out), true, nil
+		}
+		return nil, false, err
+	}
+	return []byte(out), false, nil
 }
 
 // CommitTree creates a commit object for tree with the given parents and
@@ -536,4 +627,48 @@ func (r *Repo) AuthorEmail() (string, error) {
 		return "", ErrNoIdentity
 	}
 	return out[start+1 : end], nil
+}
+
+// --- remotes ----------------------------------------------------------------
+
+// Clone clones source (a URL or a local path) into dir, which must not exist
+// or be empty, checking out branch. dir gets its own git directory (dir/.git)
+// even when it sits inside another repo.
+func Clone(source, dir, branch string) (*Repo, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return nil, err
+	}
+	boot := &Repo{dir: filepath.Dir(dir)}
+	if _, err := boot.Run("clone", "--quiet", "--origin", "origin", "--branch", branch, "--", source, dir); err != nil {
+		return nil, err
+	}
+	return Open(dir)
+}
+
+// RemoteURL returns the URL of remote name, or "" if there is no such remote.
+func (r *Repo) RemoteURL(name string) (string, error) {
+	return r.Config("remote." + name + ".url")
+}
+
+// Fetch downloads branches and tags from remote. It fails, changing nothing
+// for that ref, if a local tag would be overwritten.
+func (r *Repo) Fetch(remote string) error {
+	_, err := r.Run("fetch", "--quiet", "--tags", "--prune", remote)
+	return err
+}
+
+// IsAncestor reports whether commit a is an ancestor of (or equal to) b.
+func (r *Repo) IsAncestor(a, b string) (bool, error) {
+	_, err := r.Run("merge-base", "--is-ancestor", a, b)
+	if err == nil {
+		return true, nil
+	}
+	if isExit(err, 1) {
+		return false, nil
+	}
+	return false, err
 }
