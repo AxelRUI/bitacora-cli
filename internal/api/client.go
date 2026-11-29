@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mothylag/bitacora/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/query"
 )
 
 // ErrUnauthorized means the server rejected the token.

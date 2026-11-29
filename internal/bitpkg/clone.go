@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mothylag/bitacora/internal/git"
-	"github.com/mothylag/bitacora/internal/version"
+	"github.com/mothylag/bitacora-cli/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/version"
 )
 
 // CloneBranch is the branch a clone checks out: the package's current version.

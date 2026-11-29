@@ -9,10 +9,10 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/git"
-	"github.com/mothylag/bitacora/internal/query"
-	"github.com/mothylag/bitacora/internal/version"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/version"
 )
 
 // MainBranch holds the current version of the package.

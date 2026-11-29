@@ -5,7 +5,7 @@ import "github.com/spf13/cobra"
 
 // Version can be overridden at build time with:
 //
-//	go build -ldflags "-X github.com/mothylag/bitacora/internal/cli.Version=v0.1.0" ./cmd/bita
+//	go build -ldflags "-X github.com/mothylag/bitacora-cli/internal/cli.Version=v0.1.0" ./cmd/bita
 var Version = "dev"
 
 // NewRootCmd builds the root command with all subcommands registered.

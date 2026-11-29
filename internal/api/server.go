@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mothylag/bitacora/internal/query"
-	"github.com/mothylag/bitacora/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/store"
 )
 
 // Error codes returned in the JSON error body, so clients can tell failures

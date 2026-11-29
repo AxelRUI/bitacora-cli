@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 var newIDRe = regexp.MustCompile(`Entrada (arch-[0-9A-Z]{26}) creada en (\S+)`)

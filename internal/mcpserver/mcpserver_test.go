@@ -7,9 +7,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mothylag/bitacora/internal/query"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 func connect(t *testing.T, b query.Backend, opts Options) *mcp.ClientSession {

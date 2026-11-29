@@ -15,10 +15,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/git"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/version"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/version"
 )
 
 // MainBranch is the branch that holds the current version of the package.

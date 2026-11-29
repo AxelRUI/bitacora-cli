@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/query"
 )
 
 // Renderers turn query results into compact Markdown for agents.

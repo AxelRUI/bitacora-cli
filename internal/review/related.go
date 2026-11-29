@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/query"
 )
 
 // DefaultMaxRelated caps the entries compared with each changed entry, to

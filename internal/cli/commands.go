@@ -33,14 +33,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
-	"github.com/mothylag/bitacora/internal/api"
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/mcpserver"
-	"github.com/mothylag/bitacora/internal/proposal"
-	"github.com/mothylag/bitacora/internal/query"
-	"github.com/mothylag/bitacora/internal/review"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/version"
+	"github.com/mothylag/bitacora-cli/internal/api"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/mcpserver"
+	"github.com/mothylag/bitacora-cli/internal/proposal"
+	"github.com/mothylag/bitacora-cli/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/review"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/version"
 )
 
 // notImplemented builds the placeholder message shared by unimplemented handlers.

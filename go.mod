@@ -1,4 +1,4 @@
-module github.com/mothylag/bitacora
+module github.com/mothylag/bitacora-cli
 
 go 1.27.4
 

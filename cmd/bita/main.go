@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/mothylag/bitacora/internal/cli"
+	"github.com/mothylag/bitacora-cli/internal/cli"
 )
 
 func main() {

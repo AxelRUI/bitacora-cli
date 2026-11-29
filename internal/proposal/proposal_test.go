@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/proposal"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/testpkg"
-	"github.com/mothylag/bitacora/internal/version"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/proposal"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/version"
 )
 
 func setup(t *testing.T) (*testpkg.Package, *proposal.Workspace) {

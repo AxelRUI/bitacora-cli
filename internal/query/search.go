@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
 )
 
 // Simple text search (handoff §10.7): case- and accent-insensitive term

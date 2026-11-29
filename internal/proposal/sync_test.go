@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/git"
-	"github.com/mothylag/bitacora/internal/proposal"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/proposal"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 // cloned clones origin's package into a new directory and opens it.

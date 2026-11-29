@@ -8,9 +8,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/git"
-	"github.com/mothylag/bitacora/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/store"
 )
 
 // Choice is how a structural conflict is resolved.

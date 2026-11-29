@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mothylag/bitacora/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/query"
 )
 
 // IndexURI is the URI of the index resource.

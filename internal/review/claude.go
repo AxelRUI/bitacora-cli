@@ -11,7 +11,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
 )
 
 // Claude defaults.

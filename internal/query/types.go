@@ -10,7 +10,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
 )
 
 var (

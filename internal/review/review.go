@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
 )
 
 // Kind is the type of a semantic finding.

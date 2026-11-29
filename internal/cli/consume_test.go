@@ -12,9 +12,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mothylag/bitacora/internal/api"
-	"github.com/mothylag/bitacora/internal/mcpserver"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/api"
+	"github.com/mothylag/bitacora-cli/internal/mcpserver"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 var secretRe = regexp.MustCompile(`bita_[a-z0-9]+_[a-z0-9]+`)

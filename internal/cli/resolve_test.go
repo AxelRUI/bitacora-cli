@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 // conflictedClone returns a clone whose open proposal edits arch-pub while

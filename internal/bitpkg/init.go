@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mothylag/bitacora/internal/git"
+	"github.com/mothylag/bitacora-cli/internal/git"
 )
 
 // InitResult describes what Init did: what it created and what already existed.

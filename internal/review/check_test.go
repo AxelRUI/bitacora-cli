@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/bitpkg"
-	"github.com/mothylag/bitacora/internal/proposal"
-	"github.com/mothylag/bitacora/internal/review"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/proposal"
+	"github.com/mothylag/bitacora-cli/internal/review"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 // fake records the items it is asked about and answers with findings.

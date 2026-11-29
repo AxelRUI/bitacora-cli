@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mothylag/bitacora/internal/query"
-	"github.com/mothylag/bitacora/internal/store"
-	"github.com/mothylag/bitacora/internal/testpkg"
+	"github.com/mothylag/bitacora-cli/internal/query"
+	"github.com/mothylag/bitacora-cli/internal/store"
+	"github.com/mothylag/bitacora-cli/internal/testpkg"
 )
 
 func serve(t *testing.T) (*testpkg.Package, *httptest.Server) {
