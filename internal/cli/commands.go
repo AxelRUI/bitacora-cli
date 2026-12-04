@@ -1659,22 +1659,24 @@ func newSessionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "show <id>",
+		Use:   "show [id]",
 		Short: "Muestra la versión fijada y todo lo que consultó una sesión",
 		Long: `Reconstruye qué contexto tenía un agente: la versión y el commit que fijó
 su sesión, qué capas podía leer y cada consulta que hizo, con las entradas que
-recibió. El id de sesión aparece en el índice (línea Bita-Session).`,
-		Example: "  bita session show ses_abcd1234efgh5678",
-		Args:    cobra.ExactArgs(1),
+recibió. El id de sesión aparece en el índice (línea Bita-Session) y en
+bita session list. Sin id, muestra la sesión más reciente.`,
+		Example: "  bita session show ses_abcd1234efgh5678\n  bita session show",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := cwd()
 			if err != nil {
 				return err
 			}
-			out, err := runSessionShow(dir, args[0])
+			out, err := runSessionShow(dir, optionalArg(args))
 			return printResult(cmd, out, err)
 		},
 	})
+	cmd.AddCommand(newSessionListCmd())
 	return cmd
 }
 
@@ -1684,6 +1686,16 @@ func runSessionShow(dir, id string) (string, error) {
 		return "", err
 	}
 	defer st.Close()
+	if id == "" {
+		latest, err := st.ListSessions("", time.Time{}, 1)
+		if err != nil {
+			return "", err
+		}
+		if len(latest) == 0 {
+			return "", fmt.Errorf("no hay sesiones registradas")
+		}
+		id = latest[0].ID
+	}
 	sess, err := st.GetSession(id)
 	if err != nil {
 		return "", err

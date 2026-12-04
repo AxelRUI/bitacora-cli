@@ -44,6 +44,10 @@ bita mcp                     # servidor MCP para tu agente
 
 `bita --help` lista todos los comandos.
 
+Para ver qué contexto recibió un agente: `bita session list` muestra las
+sesiones (más recientes primero, con consultas y entradas leídas) y
+`bita session show [id]` el detalle de una; sin id, la última.
+
 ## Publicar una versión
 
 Las releases las genera GitHub Actions al subir un tag `vX.Y.Z`:
