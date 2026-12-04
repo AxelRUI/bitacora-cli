@@ -42,6 +42,7 @@ vocabulario de dominio (entradas, propuestas, versiones), sin tocar git.`,
 		newMCPCmd(),
 		newTokenCmd(),
 		newSessionCmd(),
+		newHookCmd(),
 	)
 
 	return root

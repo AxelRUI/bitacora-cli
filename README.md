@@ -44,6 +44,30 @@ bita mcp                     # servidor MCP para tu agente
 
 `bita --help` lista todos los comandos.
 
+## Integración con Claude Code (hook SessionStart)
+
+El MCP depende de que el agente decida consultarlo. El hook `SessionStart`
+inyecta el contexto: las reglas que siempre aplican y un índice por
+palabra clave (tags) al abrir la sesión, así el agente sabe qué reglas existen y lee solo
+las que encajan con su tarea:
+
+```sh
+bita hook install     # añade el hook a .claude/settings.json del proyecto
+```
+
+Las reglas marcadas `critical: true` se inyectan completas; del resto va el
+índice. El texto tiene un tope configurable (`--max-chars`, por defecto 8000;
+las críticas usan hasta el 70 %); si no cabe, se recortan entradas y se avisa. Si no hay
+paquete o algo falla, el hook no imprime nada y no interrumpe el arranque.
+Con `BITA_TOKEN` solo se incluyen las capas del token.
+
+En Windows el comando debe poder ejecutarse desde el shell de Claude Code: si
+`bita` no está en el PATH, registra la ruta completa:
+
+```powershell
+bita hook install --command "C:/tools/bita.exe hook session-start"
+```
+
 ## Publicar una versión
 
 Las releases las genera GitHub Actions al subir un tag `vX.Y.Z`:
