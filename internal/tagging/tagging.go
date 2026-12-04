@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/userconfig"
 )
 
 // MaxTagsPerEntry caps the tags suggested for one entry.
@@ -58,6 +60,31 @@ func FromSettings(r *bitpkg.ReviewSettings) (Tagger, string) {
 		return nil, "con review.provider \"command\" define review.tagsCommand (review.command usa el protocolo de bita check)"
 	}
 	return NewClaude(r.Model, r.Effort), ""
+}
+
+// FromUser is FromSettings with the personal config applied. Precedence for the
+// model: BITA_TAGS_MODEL, tags.model, then review.model (API only: a project's
+// review.model is meant for bita check, not for an external command).
+func FromUser(r *bitpkg.ReviewSettings, u *userconfig.Config) (Tagger, string) {
+	merged := bitpkg.ReviewSettings{}
+	if r != nil {
+		merged = *r
+	}
+	if len(u.Tags.Command) > 0 {
+		merged.TagsCommand = u.Tags.Command
+	}
+	model := os.Getenv("BITA_TAGS_MODEL")
+	if model == "" {
+		model = u.Tags.Model
+	}
+	if model != "" {
+		merged.Model = model
+	}
+	t, reason := FromSettings(&merged)
+	if c, ok := t.(*Command); ok {
+		c.Model = model // the inherited env already carries BITA_TAGS_MODEL
+	}
+	return t, reason
 }
 
 // Normalize returns the canonical form of a tag: lowercase, words joined by

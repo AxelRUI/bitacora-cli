@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ const CommandProtocol = 1
 // examples/tags-with-claude-code.ps1.
 type Command struct {
 	Argv    []string
+	Model   string // exported as BITA_TAGS_MODEL when set
 	Timeout time.Duration
 }
 
@@ -68,6 +70,9 @@ func (c *Command) Suggest(ctx context.Context, entries []*bitpkg.Entry, vocab []
 	}
 	cmd := exec.CommandContext(ctx, path, c.Argv[1:]...)
 	cmd.Stdin = bytes.NewReader(input)
+	if c.Model != "" {
+		cmd.Env = append(os.Environ(), "BITA_TAGS_MODEL="+c.Model)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

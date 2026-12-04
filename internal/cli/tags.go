@@ -14,6 +14,7 @@ import (
 
 	"github.com/mothylag/bitacora-cli/internal/bitpkg"
 	"github.com/mothylag/bitacora-cli/internal/tagging"
+	"github.com/mothylag/bitacora-cli/internal/userconfig"
 )
 
 func newTagsCmd() *cobra.Command {
@@ -94,8 +95,12 @@ func runTagsSuggest(ctx context.Context, dir string, all, apply bool, tagger tag
 		return "Todas las entradas vigentes ya tienen tags (usa --all para revisarlas de nuevo).", nil
 	}
 	if tagger == nil {
+		user, err := userconfig.Load()
+		if err != nil {
+			return "", err
+		}
 		var reason string
-		if tagger, reason = tagging.FromSettings(settings.Review); tagger == nil {
+		if tagger, reason = tagging.FromUser(settings.Review, user); tagger == nil {
 			return "", fmt.Errorf("%w: %s", tagging.ErrUnavailable, reason)
 		}
 	}
