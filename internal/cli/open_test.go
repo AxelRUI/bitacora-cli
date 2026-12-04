@@ -37,3 +37,12 @@ func TestFindListed(t *testing.T) {
 		t.Fatal("un id inexistente debe fallar")
 	}
 }
+
+func TestFit(t *testing.T) {
+	if got := fit("abcdef", 10); got != "abcdef" {
+		t.Errorf("corto: %q", got)
+	}
+	if got := fit("abcdefghij", 6); got != "abcd…" {
+		t.Errorf("largo: %q", got)
+	}
+}

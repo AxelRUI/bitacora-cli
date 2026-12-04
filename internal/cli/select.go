@@ -24,13 +24,17 @@ func selectItem(in, out *os.File, title string, items []string, pageSize int) (i
 	}
 	defer term.Restore(int(in.Fd()), state)
 
-	if _, h, err := term.GetSize(int(out.Fd())); err == nil && h > 4 && pageSize > h-4 {
-		pageSize = h - 4
+	width := 80
+	if w, h, err := term.GetSize(int(out.Fd())); err == nil {
+		width = w
+		if h > 4 && pageSize > h-4 {
+			pageSize = h - 4
+		}
 	}
 	cur, drawn := 0, 0
 	buf := make([]byte, 8)
 	for {
-		drawn = drawPage(out, title, items, cur, pageSize, drawn)
+		drawn = drawPage(out, width, title, items, cur, pageSize, drawn)
 		n, err := in.Read(buf)
 		if err != nil {
 			return 0, err
@@ -88,24 +92,35 @@ func parseKey(b []byte) key {
 
 // drawPage prints the page holding cur and returns how many lines it used, so
 // the next call can overwrite them. Raw mode needs explicit \r\n.
-func drawPage(out io.Writer, title string, items []string, cur, pageSize, prev int) int {
+func drawPage(out io.Writer, width int, title string, items []string, cur, pageSize, prev int) int {
 	clearLines(out, prev)
 	start := cur / pageSize * pageSize
 	end := min(start+pageSize, len(items))
 	pages := (len(items) + pageSize - 1) / pageSize
 	lines := 0
-	fmt.Fprintf(out, "%s  (página %d/%d)\r\n", title, start/pageSize+1, pages)
+	fmt.Fprintf(out, "%s\r\n", fit(fmt.Sprintf("%s  (página %d/%d)", title, start/pageSize+1, pages), width))
 	lines++
 	for i := start; i < end; i++ {
 		mark := "  "
 		if i == cur {
 			mark = "> "
 		}
-		fmt.Fprintf(out, "%s%s\r\n", mark, items[i])
+		fmt.Fprintf(out, "%s\r\n", fit(mark+items[i], width))
 		lines++
 	}
-	fmt.Fprint(out, "↑↓ mover · ←→ página · Enter elegir · q salir\r\n")
+	fmt.Fprintf(out, "%s\r\n", fit("↑↓ mover · ←→ página · Enter elegir · q salir", width))
 	return lines + 1
+}
+
+// fit cuts s so it fits on one terminal row: a wrapped line would take two rows
+// and clearLines would leave the first one behind.
+// shortcut: counts runes, not cell width; wide characters (CJK, emoji) can still wrap.
+func fit(s string, width int) string {
+	r := []rune(s)
+	if width < 2 || len(r) < width {
+		return s
+	}
+	return string(r[:width-2]) + "…"
 }
 
 // clearLines moves up n lines and erases from there down.
