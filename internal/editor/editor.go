@@ -28,8 +28,10 @@ type Candidate struct {
 // $VISUAL/$EDITOR, and the system default app.
 func Detect() []Candidate {
 	var c []Candidate
-	if _, err := exec.LookPath("code"); err == nil {
-		c = append(c, Candidate{"Visual Studio Code", []string{"code"}})
+	for _, p := range known {
+		if bin := p.find(); bin != "" {
+			c = append(c, Candidate{p.label, []string{bin}})
+		}
 	}
 	if obsidianInstalled() {
 		c = append(c, Candidate{"Obsidian", []string{Obsidian}})
@@ -42,6 +44,51 @@ func Detect() []Candidate {
 	}
 	return append(c, Candidate{"Aplicación predeterminada del sistema", []string{System}})
 }
+
+// known are the Markdown-capable programs looked for, by name in PATH and, on
+// Windows, in their usual install folders.
+// shortcut: no macOS .app bundles (they would need `open -a`); use bita editor set.
+var known = []program{
+	{"Visual Studio Code", []string{"code"}, nil},
+	{"Cursor", []string{"cursor"}, nil},
+	{"VSCodium", []string{"codium"}, nil},
+	{"Zed", []string{"zed"}, nil},
+	{"Sublime Text", []string{"subl"}, []string{`Sublime Text\subl.exe`}},
+	{"Notepad++", []string{"notepad++"}, []string{`Notepad++
+otepad++.exe`}},
+	{"Typora", []string{"typora"}, []string{`Typora\Typora.exe`, `Programs\Typora\Typora.exe`}},
+	{"MarkText", []string{"marktext"}, []string{`Programs\MarkText\MarkText.exe`}},
+}
+
+type program struct {
+	label string
+	bins  []string
+	win   []string // relative to %ProgramFiles% or %LOCALAPPDATA%
+}
+
+// find returns the command to run the program, or "" when it is not installed.
+func (p program) find() string {
+	for _, b := range p.bins {
+		if _, err := exec.LookPath(b); err == nil {
+			return b
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, root := range []string{os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
+			for _, rel := range p.win {
+				if root == "" {
+					continue
+				}
+				if f := filepath.Join(root, rel); fileExists(f) {
+					return f
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func obsidianInstalled() bool {
 	switch runtime.GOOS {

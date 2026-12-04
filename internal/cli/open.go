@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -98,11 +99,20 @@ func pickEditor(c *userconfig.Config) error {
 	for i, c := range cands {
 		labels[i] = c.Label
 	}
+	labels = append(labels, "Otro (escribir el comando)…")
 	i, err := selectItem(os.Stdin, os.Stdout, "¿Con qué editor abro las entradas?", labels, listPageSize)
 	if err != nil {
 		return err
 	}
-	c.Editor = cands[i].Argv
+	if i < len(cands) {
+		c.Editor = cands[i].Argv
+		return c.Save()
+	}
+	fmt.Fprint(os.Stdout, "Comando (con sus argumentos si hacen falta, p. ej. notepad): ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if c.Editor = strings.Fields(line); len(c.Editor) == 0 {
+		return errCancelled
+	}
 	return c.Save()
 }
 
