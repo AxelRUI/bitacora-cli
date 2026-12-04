@@ -78,7 +78,7 @@ sha256() {
 case "$(uname -s)" in
 Linux) os=linux ;;
 Darwin) os=darwin ;;
-*) die "sistema $(uname -s) no soportado por este instalador (linux y macOS)" ;;
+*) die "sistema $(uname -s) no soportado por este instalador (linux y macOS; en Windows usa install.ps1)" ;;
 esac
 case "$(uname -m)" in
 x86_64 | amd64) arch=amd64 ;;
