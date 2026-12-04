@@ -50,7 +50,7 @@ Claves:
 					if v == "" {
 						v = "(sin definir)"
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "%-14s %s\n", k.Name, v)
+					fmt.Fprintf(cmd.OutOrStdout(), "%-13s %s\n", k.Name, v)
 				}
 				return nil
 			},
@@ -87,7 +87,7 @@ Claves:
 func configKeysHelp() string {
 	s := ""
 	for _, k := range userconfig.Keys {
-		s += fmt.Sprintf("  %-14s %s\n", k.Name, k.Help)
+		s += fmt.Sprintf("  %-13s %s\n", k.Name, k.Help)
 	}
 	return s
 }

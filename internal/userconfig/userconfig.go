@@ -17,7 +17,9 @@ const PathEnv = "BITA_CONFIG"
 
 // Config is the personal configuration. Add keys to Keys when adding fields.
 type Config struct {
-	Tags struct {
+	// Editor is the argv used by bita open ("system" and "obsidian" are special).
+	Editor []string `json:"editor,omitempty"`
+	Tags   struct {
 		Model   string   `json:"model,omitempty"`
 		Command []string `json:"command,omitempty"`
 	} `json:"tags"`
@@ -25,6 +27,7 @@ type Config struct {
 
 // Keys lists the keys `bita config` accepts, with what each one does.
 var Keys = []struct{ Name, Help string }{
+	{"editor", "editor con el que bita open abre las entradas (o: bita editor set)"},
 	{"tags.model", "modelo para bita tags suggest (API, o BITA_TAGS_MODEL para tags.command)"},
 	{"tags.command", "programa externo para bita tags suggest (sustituye a review.tagsCommand)"},
 }
@@ -88,6 +91,8 @@ func unknown(key string) error {
 // Get returns the value of key ("" when unset).
 func (c *Config) Get(key string) (string, error) {
 	switch key {
+	case "editor":
+		return strings.Join(c.Editor, " "), nil
 	case "tags.model":
 		return c.Tags.Model, nil
 	case "tags.command":
@@ -109,6 +114,8 @@ func (c *Config) Set(key string, values []string) error {
 		c.Tags.Model = values[0]
 	case "tags.command":
 		c.Tags.Command = values
+	case "editor":
+		c.Editor = values
 	default:
 		return unknown(key)
 	}
@@ -122,6 +129,8 @@ func (c *Config) Unset(key string) error {
 		c.Tags.Model = ""
 	case "tags.command":
 		c.Tags.Command = nil
+	case "editor":
+		c.Editor = nil
 	default:
 		return unknown(key)
 	}

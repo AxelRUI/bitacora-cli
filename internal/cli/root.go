@@ -44,6 +44,9 @@ vocabulario de dominio (entradas, propuestas, versiones), sin tocar git.`,
 		newSessionCmd(),
 		newTagsCmd(),
 		newConfigCmd(),
+		newListCmd(),
+		newOpenCmd(),
+		newEditorCmd(),
 	)
 
 	return root
