@@ -45,6 +45,11 @@ type ReviewSettings struct {
 	Effort string `json:"effort,omitempty"`
 	// Command is the program and arguments of the command provider.
 	Command []string `json:"command,omitempty"`
+	// TagsCommand is the program and arguments that suggest tags (bita tags
+	// suggest). When set it is used instead of the Claude API, whatever the
+	// provider (except none); it has its own protocol, so it is separate from
+	// Command.
+	TagsCommand []string `json:"tagsCommand,omitempty"`
 	// MinConfidence hides findings below it: alta, media (default) or baja.
 	MinConfidence string `json:"minConfidence,omitempty"`
 	// MaxRelated caps the related entries compared with each changed entry.
@@ -56,11 +61,14 @@ func (r *ReviewSettings) Validate() error {
 	switch r.Provider {
 	case "", ReviewClaude, ReviewNone:
 	case ReviewCommand:
-		if len(r.Command) == 0 || strings.TrimSpace(r.Command[0]) == "" {
+		if len(r.TagsCommand) == 0 && (len(r.Command) == 0 || strings.TrimSpace(r.Command[0]) == "") {
 			return fmt.Errorf("%s: review.command es obligatorio con provider %q", SettingsFile, ReviewCommand)
 		}
 	default:
 		return fmt.Errorf("%s: review.provider %q inválido (usa %s, %s o %s)", SettingsFile, r.Provider, ReviewClaude, ReviewCommand, ReviewNone)
+	}
+	if len(r.TagsCommand) > 0 && strings.TrimSpace(r.TagsCommand[0]) == "" {
+		return fmt.Errorf("%s: review.tagsCommand no puede empezar vacío", SettingsFile)
 	}
 	if r.Effort != "" && !reviewEfforts[r.Effort] {
 		return fmt.Errorf("%s: review.effort %q inválido (usa low, medium, high, xhigh o max)", SettingsFile, r.Effort)

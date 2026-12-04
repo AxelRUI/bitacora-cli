@@ -55,6 +55,20 @@ bita mcp                     # servidor MCP para tu agente
 
 `bita --help` lista todos los comandos.
 
+## Palabras clave (tags)
+
+Los tags son el índice por el que un agente decide qué entradas leer.
+`bita tags suggest` propone tags para las entradas que no tienen, reutilizando
+los que el paquete ya usa; con `--apply` los escribe como cambio local (se
+envían con `bita propose`). Envía el contenido de las entradas a un proveedor:
+la API de Claude por defecto (`ANTHROPIC_API_KEY` o `ant auth login`), o un
+programa tuyo con `review.tagsCommand` en `.bitacora/settings.json`, por
+ejemplo la CLI `claude` con tu login de Claude Code (sin clave de API):
+
+```json
+{"review": {"tagsCommand": ["pwsh", "-NoProfile", "-File", "examples/tags-with-claude-code.ps1"]}}
+```
+
 ## Publicar una versión
 
 Las releases las genera GitHub Actions al subir un tag `vX.Y.Z`:
