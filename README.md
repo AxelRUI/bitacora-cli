@@ -69,6 +69,19 @@ ejemplo la CLI `claude` con tu login de Claude Code (sin clave de API):
 {"review": {"tagsCommand": ["pwsh", "-NoProfile", "-File", "examples/tags-with-claude-code.ps1"]}}
 ```
 
+Esas preferencias suelen ser personales (una ruta de tu equipo, tu modelo), así
+que mejor guárdalas en tu configuración, fuera del paquete, con `bita config`;
+un valor ahí gana al de `settings.json`:
+
+```sh
+bita config set tags.model haiku
+bita config set tags.command pwsh -NoProfile -File C:/tools/tags.ps1
+bita config list
+```
+
+Con un `tags.command`, el modelo se pasa al programa en la variable
+`BITA_TAGS_MODEL` (que a su vez gana a la configuración).
+
 ## Publicar una versión
 
 Las releases las genera GitHub Actions al subir un tag `vX.Y.Z`:

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mothylag/bitacora-cli/internal/bitpkg"
+	"github.com/mothylag/bitacora-cli/internal/userconfig"
 )
 
 // TestHelperProcess is not a test: Command tests re-run the test binary as the
@@ -81,5 +82,42 @@ func TestFromSettings(t *testing.T) {
 		if kind != c.want {
 			t.Errorf("%s: %q, quería %q", c.name, kind, c.want)
 		}
+	}
+}
+
+func TestFromUser(t *testing.T) {
+	t.Setenv("BITA_TAGS_MODEL", "")
+	u := &userconfig.Config{}
+	u.Tags.Command = []string{"mi-script"}
+	u.Tags.Model = "haiku"
+	got, _ := FromUser(&bitpkg.ReviewSettings{TagsCommand: []string{"del-equipo"}, Model: "opus"}, u)
+	c, ok := got.(*Command)
+	if !ok || c.Argv[0] != "mi-script" || c.Model != "haiku" {
+		t.Fatalf("la config personal debe ganar: %+v", got)
+	}
+
+	// Sin tags.model, el review.model del proyecto no se pasa a un comando.
+	u.Tags.Model = ""
+	got, _ = FromUser(&bitpkg.ReviewSettings{Model: "opus"}, u)
+	if got.(*Command).Model != "" {
+		t.Fatal("review.model no debe llegar al comando")
+	}
+
+	// La variable de entorno gana a la config.
+	t.Setenv("BITA_TAGS_MODEL", "sonnet")
+	u.Tags.Model = "haiku"
+	got, _ = FromUser(nil, u)
+	if got.(*Command).Model != "sonnet" {
+		t.Fatalf("el entorno debe ganar: %q", got.(*Command).Model)
+	}
+
+	// Con la API, tags.model es el modelo.
+	t.Setenv("BITA_TAGS_MODEL", "")
+	got, _ = FromUser(nil, &userconfig.Config{Tags: struct {
+		Model   string   `json:"model,omitempty"`
+		Command []string `json:"command,omitempty"`
+	}{Model: "haiku"}})
+	if got.Name() != "haiku" {
+		t.Fatalf("modelo API = %q", got.Name())
 	}
 }
