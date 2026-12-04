@@ -82,6 +82,18 @@ bita config list
 Con un `tags.command`, el modelo se pasa al programa en la variable
 `BITA_TAGS_MODEL` (que a su vez gana a la configuración).
 
+## Abrir las entradas en tu editor
+
+```sh
+bita list              # entradas vigentes, con paginado; ↑↓ mueven, ←→ cambian de página, Enter abre
+bita open <id>         # abre una entrada (basta un prefijo único del id)
+bita editor set        # elige el editor: VS Code, Obsidian, $EDITOR o el predeterminado del sistema
+```
+
+La primera vez que abres algo, bita pregunta con qué editor y lo recuerda en tu
+configuración personal (`bita config`). Obsidian solo abre archivos dentro de un
+vault registrado y ignora las carpetas que empiezan por punto, como `.bitacora`.
+
 ## Publicar una versión
 
 Las releases las genera GitHub Actions al subir un tag `vX.Y.Z`:
