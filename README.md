@@ -23,6 +23,17 @@ curl -fsSL https://raw.githubusercontent.com/MothyLag/bitacora-cli/main/install.
 También acepta las variables `BITA_VERSION` y `BITA_INSTALL_DIR`. Para
 actualizar, vuelve a ejecutarlo.
 
+En Windows (PowerShell), de forma nativa, sin WSL:
+
+```powershell
+irm https://raw.githubusercontent.com/MothyLag/bitacora-cli/main/install.ps1 | iex
+```
+
+Instala `bita.exe` en `%LOCALAPPDATA%\Programs\bita`, verifica el SHA-256 y lo
+añade al PATH del usuario. Para elegir versión o carpeta, descarga
+`install.ps1` y ejecútalo con `-Version vX.Y.Z -Dir <ruta>`. Bita abre el
+editor con `$env:EDITOR` (por ejemplo `notepad` o `code --wait`).
+
 Requisito: `git` instalado (bita lo usa para versionar el paquete).
 
 Desde el código fuente (Go 1.27+):
